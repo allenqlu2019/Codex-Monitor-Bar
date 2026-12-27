@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.1.1
+
+- Windows 安装器改用 Unicode 快捷方式接口，修复在部分非中文 Windows 环境下安装到中文路径时的失败。
+- The Windows installer now uses the Unicode Shell Link interface for paths outside the system code page.
+
 ## v1.1.0
 
 - 源码、安装脚本、文档和测试分别归入 `src/`、`scripts/`、`docs/` 和 `tests/`。Windows CI 自动构建发布包并测试安装。

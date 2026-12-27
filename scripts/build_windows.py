@@ -9,7 +9,7 @@ import urllib.request
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-NAME = "Codex-Monitor-Bar-1.1.0"
+NAME = "Codex-Monitor-Bar-1.1.1"
 PYTHON = "https://www.python.org/ftp/python/3.14.11/python-3.14.11-embed-amd64.zip"
 DIGEST = "52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964"
 COMMON = (
@@ -18,7 +18,7 @@ COMMON = (
     "CHANGELOG.md", "Install.cmd", "Uninstall.cmd",
     "src/composer_metrics.py", "src/composer_status.js", "src/context_token_injector.py",
     "src/context_token_inspector.py", "scripts/launch_composer_monitor.pyw",
-    "scripts/install_windows.ps1", "scripts/composer_shortcut_icon.ps1",
+    "scripts/install_windows.ps1", "scripts/composer_shortcut_icon.ps1", "scripts/shell_link.cs",
     "scripts/start_composer_monitor.ps1",
     "assets/composer-light.png", "assets/composer-dark.png",
 )

@@ -36,7 +36,7 @@ try { Invoke-StatusBarSetup @opts } catch {
     throw
 }
 if (-not (Test-Path -LiteralPath $js)) {throw 'Missing status bar'}
-$lnk=(New-Object -ComObject WScript.Shell).CreateShortcut($link)
+$lnk=[CodexMonitor.DesktopShortcut]::Read($link)
 if ($lnk.Arguments -ne ('-B "'+(Join-Path $installed 'scripts\launch_composer_monitor.pyw')+'"')) {throw 'Shortcut arguments mismatch'}
 if (-not (Test-Path -LiteralPath $lnk.TargetPath)) {throw 'Missing interpreter'}
 if ((Test-Path -LiteralPath (Join-Path $Package 'runtime')) -and $lnk.TargetPath -ne [IO.Path]::GetFullPath((Join-Path $installed 'runtime\pythonw.exe'))) {throw 'Expected bundled runtime'}

@@ -52,7 +52,7 @@ function Invoke-StatusBarSetup {
     Assert-RegularPath $manifest
     Assert-RegularPath $shortcut
     $required = @(
-        'LICENSE', 'Uninstall.cmd', 'scripts\install_windows.ps1',
+        'LICENSE', 'Uninstall.cmd', 'scripts\install_windows.ps1', 'scripts\shell_link.cs',
         'scripts\composer_metrics.py', 'scripts\composer_status.js',
         'scripts\context_token_injector.py', 'scripts\context_token_inspector.py',
         'scripts\launch_composer_monitor.pyw', 'scripts\start_composer_monitor.ps1',
@@ -89,13 +89,20 @@ function Invoke-StatusBarSetup {
         return
     }
 
-    $shell = New-Object -ComObject WScript.Shell
+    if (-not ('CodexMonitor.DesktopShortcut' -as [type])) {
+        Add-Type -Path (Join-Path $PSScriptRoot 'shell_link.cs')
+    }
     $ownLink = $false
     if (Test-Path -LiteralPath $shortcut) {
-        $link = $shell.CreateShortcut($shortcut)
-        # WScript resolves short 8.3 names when it stores a shortcut target.
-        $ownLink = $old.Count -gt 0 -and $link.Arguments -eq $arguments -and
-            [IO.Path]::GetFullPath($link.TargetPath) -eq [IO.Path]::GetFullPath($record.pythonw)
+        if ($old.Count -gt 0) {
+            try {
+                $link = [CodexMonitor.DesktopShortcut]::Read($shortcut)
+                $ownLink = $link.Arguments -eq $arguments -and $link.TargetPath -and
+                    [IO.Path]::GetFullPath($link.TargetPath) -eq [IO.Path]::GetFullPath($record.pythonw)
+            } catch {
+                # Leave an unreadable shortcut untouched.
+            }
+        }
         if (-not $ownLink -and -not $Uninstall) {
             throw "A different shortcut already exists. Rename it first: $shortcut"
         }
@@ -184,13 +191,8 @@ function Invoke-StatusBarSetup {
             $installedPython = Join-Path (Split-Path -Parent $pythonw) 'python.exe'
             & $installedPython -I -B -S (Join-Path $root 'scripts\context_token_injector.py') --help | Out-Null
             if ($LASTEXITCODE -ne 0) { throw 'Installed runtime self-test failed.' }
-            $link = $shell.CreateShortcut($tempShortcut)
-            $link.TargetPath = $pythonw
-            $link.WorkingDirectory = Join-Path $root 'scripts'
-            $link.Arguments = $arguments
-            $link.Description = 'ChatGPT with Codex Monitor inline status bar'
-            $link.IconLocation = (Join-Path $root 'ChatGPT.ico') + ',0'
-            $link.Save()
+            [CodexMonitor.DesktopShortcut]::Write(
+                $tempShortcut, $pythonw, (Join-Path $root 'scripts'), $arguments, (Join-Path $root 'ChatGPT.ico'))
             Set-SetupFile $manifest $tempManifest
             Set-SetupFile $shortcut $tempShortcut
         }
