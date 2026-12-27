@@ -30,7 +30,11 @@ $opts = @{Programs=$programs; LocalAppData=$local; AppPath=$app}
 $installed=Join-Path $local 'CodexMonitor\bar'
 $link=Join-Path $programs 'ChatGPT · Status Bar.lnk'
 $js=Join-Path $installed 'scripts\composer_status.js'
-Invoke-StatusBarSetup @opts
+try { Invoke-StatusBarSetup @opts } catch {
+    Write-Host $_.ScriptStackTrace
+    Write-Host $_.InvocationInfo.PositionMessage
+    throw
+}
 if (-not (Test-Path -LiteralPath $js)) {throw 'Missing status bar'}
 $lnk=(New-Object -ComObject WScript.Shell).CreateShortcut($link)
 if ($lnk.Arguments -ne ('-B "'+(Join-Path $installed 'scripts\launch_composer_monitor.pyw')+'"')) {throw 'Shortcut arguments mismatch'}
