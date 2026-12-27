@@ -1,5 +1,17 @@
 # Changelog
 
+## v1.1.2
+
+### 简体中文
+
+- 修复状态栏有剩余额度，但生成速度、累计 Token、缓存命中率和上下文占用全部显示为 `—` 的问题。现在从可见输入框识别当前对话，避免取到侧栏或后台保留的其他会话。
+- 切换对话时清除上一条对话的统计，等当前对话的日志提供数据后再显示。默认约每 2 秒检查日志，并在日志追加时增量读取。
+
+### English
+
+- Fixed a status bar that could show account quotas while all four conversation metrics displayed `—`. The bar now identifies the conversation from the visible composer, even when the sidebar or a hidden composer points to another thread.
+- Clear the previous conversation’s metrics on switch and display the new values after its log reports them. The monitor checks the log about every two seconds by default and reads appended entries incrementally.
+
 ## v1.1.1
 
 - Windows 安装器改用 Unicode 快捷方式接口，修复在部分非中文 Windows 环境下安装到中文路径时的失败。

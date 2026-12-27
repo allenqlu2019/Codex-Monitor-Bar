@@ -288,7 +288,7 @@ def runtime_state(client: CDPClient) -> dict[str, Any]:
     attr(document.querySelector('[data-conversation-id]'), 'data-conversation-id') ||
     attr(document.querySelector('[data-above-composer-conversation-id]'), 'data-above-composer-conversation-id') ||
     null;
-  return { activeThreadId: activeId, composerVersion: window.__codexMonitorComposerStatus?.version };
+  return { activeThreadId: activeId };
 })()
 """
     value = client.evaluate(expression)
@@ -1510,6 +1510,8 @@ def composer_session(paths: list[str], thread: str) -> Path | None:
 
 
 class ComposerInjection:
+    VERSION = 7
+
     def __init__(self, roots: list[str]):
         self.roots = roots
         self.quota = composer_metrics.QuotaSource()
@@ -1522,11 +1524,11 @@ class ComposerInjection:
         self.next_lookup = 0.0
 
     def inject(self, client: CDPClient, *, wait_for_quota: bool = False) -> Any:
-        state = runtime_state(client)
-        active = state.get("activeThreadId")
-        thread = normalize_thread_id(active).lower() if isinstance(active, str) else None
-        if thread and not inspector.THREAD_ID_PATTERN.fullmatch(thread):
-            thread = None
+        state = client.evaluate("window.__codexMonitorComposerStatus?.state?.() ?? null")
+        if not isinstance(state, dict) or state.get("version") != self.VERSION:
+            state = client.evaluate(f"({self.script})(null)")
+        active = state.get("activeThreadId") if isinstance(state, dict) else None
+        thread = active if isinstance(active, str) and inspector.THREAD_ID_PATTERN.fullmatch(active) else None
         if self.thread != thread:
             self.thread = thread
             self.path = None
@@ -1550,11 +1552,7 @@ class ComposerInjection:
                 self.metrics = {}
         payload = {"thread": thread, "metrics": self.metrics, "quota": self.quota.poll(wait_for_quota)}
         encoded = json.dumps(payload, ensure_ascii=False, allow_nan=False)
-        if state.get("composerVersion") == 6:
-            result = client.evaluate(f"window.__codexMonitorComposerStatus?.update?.({encoded})")
-            if isinstance(result, dict):
-                return result
-        return client.evaluate(f"({self.script})({encoded})")
+        return client.evaluate(f"window.__codexMonitorComposerStatus?.update?.({encoded}) ?? null")
 
 
 def build_arg_parser() -> argparse.ArgumentParser:

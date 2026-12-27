@@ -71,6 +71,53 @@ const fake = {
     assert.equal(await bar.count(),1);
     assert.equal(await tip.count(),1);
     assert.doesNotMatch(await bar.innerText(),/9%|54%/);
+
+    const otherThread = "abcdef12-2222-2222-2222-222222222222";
+    await page.evaluate(({thread, otherThread}) => {
+      const current = document.querySelector("main");
+      delete current.dataset.conversationId;
+      const portal = document.createElement("div");
+      portal.dataset.aboveComposerPortal = "";
+      portal.dataset.aboveComposerConversationId = "local:" + thread;
+      portal.hidden = true;
+      current.prepend(portal);
+
+      const cached = current.cloneNode(true);
+      cached.querySelector("[data-above-composer-portal]").dataset.aboveComposerConversationId =
+        "local:" + otherThread.toUpperCase();
+      cached.querySelector("#codex-monitor-composer-status")?.remove();
+      cached.style.display = "none";
+      current.before(cached);
+
+      const sidebar = document.createElement("div");
+      sidebar.dataset.appActionSidebarThreadRow = "";
+      sidebar.dataset.appActionSidebarThreadActive = "true";
+      sidebar.dataset.appActionSidebarThreadId = otherThread;
+      current.before(sidebar);
+    }, {thread: fake.thread, otherThread});
+
+    const activeThread = async () => (await inject(null)).activeThreadId;
+    assert.equal(await activeThread(), fake.thread);
+    await inject(fake);
+    assert.equal(await bar.locator(".tokens .cm-value").textContent(), "26.5M");
+    await page.evaluate(() => {
+      const [cached, current] = document.querySelectorAll("main");
+      current.style.display = "none";
+      cached.style.display = "";
+    });
+    assert.equal(await activeThread(), otherThread);
+    await page.waitForFunction(() => document.querySelector("#codex-monitor-composer-status .tokens .cm-value")?.textContent === "—");
+    assert.match(await bar.innerText(), /54%/);
+    await inject({...fake, thread: otherThread, metrics: {...fake.metrics, total: 3210}});
+    assert.equal(await bar.locator(".tokens .cm-value").textContent(), "3.2K");
+
+    // A new conversation can have a portal before an ID is assigned.
+    await page.evaluate(() => document.querySelector("main [data-above-composer-portal]").removeAttribute("data-above-composer-conversation-id"));
+    assert.equal(await activeThread(), null);
+    await page.waitForFunction(() => document.querySelector("#codex-monitor-composer-status .tokens .cm-value")?.textContent === "—");
+    await page.evaluate(() => document.querySelector("main [data-above-composer-portal]").remove());
+    assert.equal(await activeThread(), otherThread); // Legacy composer with only a sidebar ID.
+
     await page.evaluate(()=>window.__codexMonitorComposerStatus.dispose());
     assert.equal(await bar.count(),0);
     assert.equal(await tip.count(),0);

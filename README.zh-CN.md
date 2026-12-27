@@ -1,6 +1,6 @@
 # Codex Monitor Bar
 
-[English](README.md) · [下载发布包](https://github.com/allenqlu2019/Codex-Monitor-Bar/releases/latest) · [Windows 指南](docs/windows.md) · [Codex 帮助插件](docs/codex-plugin.md)
+[English](README.md) · [下载发布包](https://github.com/allenqlu2019/Codex-Monitor-Bar/releases/latest) · [Windows 指南](docs/windows.md) · [Codex 帮助插件](docs/codex-plugin.md) · [更新日志](CHANGELOG.md)
 
 [![Windows CI](https://github.com/allenqlu2019/Codex-Monitor-Bar/actions/workflows/windows.yml/badge.svg)](https://github.com/allenqlu2019/Codex-Monitor-Bar/actions/workflows/windows.yml) [![最新版本](https://img.shields.io/github/v/release/allenqlu2019/Codex-Monitor-Bar)](https://github.com/allenqlu2019/Codex-Monitor-Bar/releases/latest) [![MIT 许可](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
 

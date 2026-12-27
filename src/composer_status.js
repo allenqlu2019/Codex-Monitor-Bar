@@ -1,9 +1,9 @@
 ((payload) => {
   const id = "codex-monitor-composer-status";
   const key = "__codexMonitorComposerStatus";
-  const version = 6;
+  const version = 7;
   const previous = window[key];
-  if (previous?.version === version) return previous.update(payload);
+  if (previous?.version === version) return payload === null ? previous.state() : previous.update(payload);
   previous?.dispose?.();
   previous?.observer?.disconnect();
   document.getElementById(id)?.remove();
@@ -11,6 +11,8 @@
   const composer = "[data-codex-composer-root], [data-codex-composer]";
   const trailing = "[data-composer-trailing-controls]";
   const footer = '[data-composer-footer-responsive], [class*="ComposerFooter-"]';
+  const portal = "[data-above-composer-portal]";
+  const portalThread = "[data-above-composer-conversation-id]";
   const flex = el => el && ["flex", "inline-flex"].includes(getComputedStyle(el).display);
   function laidOut(el) {
     return el.id !== id && (el.getClientRects().length > 0 ||
@@ -19,29 +21,38 @@
 
   function placement() {
     const end = [...document.querySelectorAll(trailing)].find(el =>
-      el.closest(composer) && [...el.children].some(laidOut));
+      el.closest(composer) && getComputedStyle(el).visibility === "visible" && [...el.children].some(laidOut));
     if (end) {
+      const root = end.closest(composer);
       const group = [...end.children].find(el => el.id !== id &&
         el.matches("div:not([role=button]), span:not([role=button])") && flex(el) && laidOut(el));
-      if (group) return {row: group};
-      if (flex(end)) return {row: end};
-      if (flex(end.parentElement)) return {row: end.parentElement, before: end};
+      if (group) return {root, row: group};
+      if (flex(end)) return {root, row: end};
+      if (flex(end.parentElement)) return {root, row: end.parentElement, before: end};
     }
-    const row = [...document.querySelectorAll(footer)].find(el => el.closest(composer) && laidOut(el) && flex(el));
-    return row ? {row} : null;
+    const row = [...document.querySelectorAll(footer)].find(el =>
+      el.closest(composer) && laidOut(el) && flex(el) && getComputedStyle(el).visibility === "visible");
+    return row ? {root: row.closest(composer), row} : null;
   }
 
-  function currentThread() {
+  const threadId = value => value?.match(/^(?:local:)?([\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})$/i)?.[1]?.toLowerCase() || null;
+  function currentThread(place) {
+    if (!place) return null;
+    // Cached conversations can keep a hidden composer mounted. The portal belongs to this composer.
+    const marker = place.root.querySelector(portalThread) || place.root.querySelector(portal);
+    const conversation = place.root.closest("[data-conversation-id]");
+    if (marker || conversation) {
+      return threadId(marker?.getAttribute("data-above-composer-conversation-id")) ||
+        threadId(conversation?.getAttribute("data-conversation-id"));
+    }
     const row = document.querySelector('[data-app-action-sidebar-thread-row][data-app-action-sidebar-thread-active="true"]') ||
       document.querySelector('[data-app-action-sidebar-thread-row][aria-current="page"]') ||
       document.querySelector('[data-app-action-sidebar-thread-active="true"]') ||
       document.querySelector('[data-app-action-sidebar-thread-row][data-app-action-sidebar-thread-active]:not([data-app-action-sidebar-thread-active="false"])');
-    const value = row?.getAttribute("data-app-action-sidebar-thread-id") ||
-      row?.querySelector("[data-app-action-sidebar-thread-id]")?.getAttribute("data-app-action-sidebar-thread-id") ||
-      document.querySelector("[data-conversation-id]")?.getAttribute("data-conversation-id") ||
-      document.querySelector("[data-above-composer-conversation-id]")?.getAttribute("data-above-composer-conversation-id");
-    return value?.match(/^(?:local:)?([\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})$/i)?.[1]?.toLowerCase() || null;
+    return threadId(row?.getAttribute("data-app-action-sidebar-thread-id")) ||
+      threadId(row?.querySelector("[data-app-action-sidebar-thread-id]")?.getAttribute("data-app-action-sidebar-thread-id"));
   }
+  const state = () => ({version, activeThreadId: currentThread(placement())});
 
   // Static markup only. All runtime values are assigned as text or bounded percentages.
   function make(tag, parent, cls = "") {
@@ -177,7 +188,7 @@
   const events = new AbortController();
   const listen = (target, name, fn, capture = false) =>
     target.addEventListener(name, fn, {capture, signal: events.signal});
-  let opening, closing, frame, lastData, lastWidth, lastLang, current, open = false;
+  let opening, closing, frame, lastData, lastWidth, lastLang, current = {}, open = false;
   function position() {
     if (!open) return;
     const r = strip.getBoundingClientRect();
@@ -238,7 +249,10 @@
     lastWidth = strip.clientWidth;
     position();
   }
-  const sizeObserver = new ResizeObserver(() => fit());
+  const sizeObserver = new ResizeObserver(() => {
+    if (strip.isConnected && !strip.getClientRects().length) schedule();
+    else fit();
+  });
   sizeObserver.observe(strip);
 
   function update(next) {
@@ -261,7 +275,7 @@
     strip.toggleAttribute("data-dark", dark);
     panel.toggleAttribute("data-dark", dark);
     const zh = (root.lang || navigator.language).toLowerCase().startsWith("zh");
-    const thread = currentThread();
+    const thread = currentThread(place);
     const data = next.thread && next.thread === thread ? next.metrics : {};
     const quota = ["fiveHour", "weekly"].map(name => {
       const q = next.quota?.[name];
@@ -322,14 +336,15 @@
     if (!strip.isConnected && lastData !== null) return schedule();
     if (records.some(r => r.type === "attributes" ||
       (!strip.isConnected && [...r.addedNodes].some(el => el.matches?.(composer + "," + trailing + "," + footer))) ||
+      [...r.addedNodes, ...r.removedNodes].some(el => el.matches?.(portal + "," + portalThread)) ||
       (!strip.contains(r.target) && !panel.contains(r.target) && r.target.closest?.(trailing + "," + footer)))) schedule();
   });
   observer.observe(document.body, {childList: true, subtree: true, attributes: true,
     attributeFilter: ["data-app-action-sidebar-thread-active", "data-app-action-sidebar-thread-id",
-      "aria-current", "data-above-composer-conversation-id", "data-conversation-id"]});
+      "aria-current", "data-above-composer-portal", "data-above-composer-conversation-id", "data-conversation-id", "hidden"]});
   observer.observe(document.documentElement, {attributes:true, attributeFilter:["class","lang","data-theme"]});
   listen(darkScheme, "change", schedule);
-  window[key] = {version, update, observer, dispose() {
+  window[key] = {version, state, update, observer, dispose() {
     close();
     events.abort();
     observer.disconnect();
@@ -340,5 +355,5 @@
     style.remove();
     delete window[key];
   }};
-  return update(payload);
+  return payload === null ? state() : update(payload);
 })

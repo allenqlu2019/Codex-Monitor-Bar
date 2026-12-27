@@ -30,12 +30,18 @@ root = Path(__file__).parent
 class Page:
     def __init__(self, url):
         self.attempts = 0
+        self.state = None
 
     def evaluate(self, expression):
         if (root / "stop").exists():
             raise SystemExit(0)
-        if "codex-monitor-composer-status" not in expression:
-            return dict(activeThreadId=None)
+        if expression.startswith("window.__codexMonitorComposerStatus?.state?.()"):
+            return self.state
+        if "codex-monitor-composer-status" in expression and expression.endswith("(null)"):
+            self.state = dict(version=injector.ComposerInjection.VERSION, activeThreadId=None)
+            return self.state
+        if not expression.startswith("window.__codexMonitorComposerStatus?.update?.("):
+            raise AssertionError("Unexpected compositor call")
         self.attempts += 1
         attached = self.attempts >= 2
         if attached:
