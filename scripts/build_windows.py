@@ -9,14 +9,15 @@ import urllib.request
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-NAME = "Codex-Monitor-Bar-1.0.0"
+NAME = "Codex-Monitor-Bar-1.1.0"
 PYTHON = "https://www.python.org/ftp/python/3.14.11/python-3.14.11-embed-amd64.zip"
 DIGEST = "52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964"
 COMMON = (
-    "LICENSE", "THIRD_PARTY_NOTICES.md", "README.md", "README.zh-CN.md", "WINDOWS.md",
+    "LICENSE", "THIRD_PARTY_NOTICES.md", "README.md", "README.zh-CN.md", "docs/windows.md",
+    "docs/codex-plugin.md", "docs/development.md",
     "CHANGELOG.md", "Install.cmd", "Uninstall.cmd",
-    "scripts/composer_metrics.py", "scripts/composer_status.js", "scripts/context_token_injector.py",
-    "scripts/context_token_inspector.py", "scripts/launch_composer_monitor.pyw",
+    "src/composer_metrics.py", "src/composer_status.js", "src/context_token_injector.py",
+    "src/context_token_inspector.py", "scripts/launch_composer_monitor.pyw",
     "scripts/install_windows.ps1", "scripts/composer_shortcut_icon.ps1",
     "scripts/start_composer_monitor.ps1",
     "assets/composer-light.png", "assets/composer-dark.png",
@@ -25,6 +26,9 @@ SOURCE = (
     "scripts/build_windows.py", "tests/composer_ui.cjs", "tests/test_bar_runtime.py",
     "tests/test_composer_metrics.py", "tests/test_context_token_inspector.py",
     "tests/test_windows_composer_launcher.py", "tests/test_windows_install.py", ".gitignore",
+    ".gitattributes", ".github/workflows/windows.yml", ".agents/plugins/marketplace.json",
+    "plugins/codex-monitor-bar/plugin.json", "plugins/codex-monitor-bar/LICENSE",
+    "plugins/codex-monitor-bar/skills/status-bar-help/SKILL.md",
 )
 
 
@@ -45,8 +49,10 @@ def read_source(name):
     if src.is_symlink() or not src.resolve().is_relative_to(ROOT):
         raise ValueError(f"Invalid source path {name}")
     data = src.read_bytes()
+    if not name.endswith(".png"):
+        data = data.replace(b"\r\n", b"\n")
     if name.endswith(".cmd"):
-        data = data.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+        data = data.replace(b"\n", b"\r\n")
     if name.endswith(".ps1") and not data.isascii() and not data.startswith(b"\xef\xbb\xbf"):
         data = b"\xef\xbb\xbf" + data
     return data

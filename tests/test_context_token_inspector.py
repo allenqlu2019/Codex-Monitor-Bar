@@ -7,8 +7,8 @@ import unittest
 
 
 PLUGIN_ROOT = pathlib.Path(__file__).resolve().parents[1]
-SCRIPT_PATH = PLUGIN_ROOT / "scripts" / "context_token_inspector.py"
-INJECTOR_PATH = PLUGIN_ROOT / "scripts" / "context_token_injector.py"
+SCRIPT_PATH = PLUGIN_ROOT / "src" / "context_token_inspector.py"
+INJECTOR_PATH = PLUGIN_ROOT / "src" / "context_token_injector.py"
 
 
 def load_module():

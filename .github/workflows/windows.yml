@@ -1,0 +1,37 @@
+name: Windows CI
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-package:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.13'
+      - name: Build Windows and source archives
+        run: python -B scripts/build_windows.py
+      - name: Run unit and packaged installer tests
+        shell: pwsh
+        run: |
+          $env:MONITOR_TEST_ZIP = (Resolve-Path 'dist/*-windows-x64.zip').Path
+          python -B -m unittest discover -s tests -v
+      - name: Check composer JavaScript syntax
+        run: node --check src/composer_status.js
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: windows-x64-and-source
+          path: dist/
+          if-no-files-found: error

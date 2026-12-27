@@ -14,6 +14,7 @@ import unittest
 
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+SRC = SCRIPTS.parent / "src"
 
 # Exercise the real injector loop, including its status file. Substitute the
 # renderer and disable quota lookup so no desktop, account or transcript is used.
@@ -82,7 +83,7 @@ class WindowsComposerLauncherTests(unittest.TestCase):
         self.root = Path(folder.name)
         self.launcher = shutil.copy(SCRIPTS / "start_composer_monitor.ps1", self.root)
         (self.root / "context_token_injector.py").write_text(
-            TEST_INJECTOR.format(scripts=str(SCRIPTS)), encoding="utf-8")
+            TEST_INJECTOR.format(scripts=str(SRC)), encoding="utf-8")
         self.server = http.server.HTTPServer(("127.0.0.1", 0), Targets)
         self.addCleanup(self.server.server_close)
         thread = threading.Thread(target=self.server.serve_forever)

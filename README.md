@@ -1,6 +1,8 @@
 # Codex Monitor Bar
 
-[简体中文](README.zh-CN.md) · [Download](https://github.com/LitingYan-QLU/Codex-Monitor-Bar/releases/latest) · [Technical guide](WINDOWS.md)
+[简体中文](README.zh-CN.md) · [Download](https://github.com/allenqlu2019/Codex-Monitor-Bar/releases/latest) · [Windows guide](docs/windows.md) · [Codex help plugin](docs/codex-plugin.md)
+
+[![Windows CI](https://github.com/allenqlu2019/Codex-Monitor-Bar/actions/workflows/windows.yml/badge.svg)](https://github.com/allenqlu2019/Codex-Monitor-Bar/actions/workflows/windows.yml) [![Latest release](https://img.shields.io/github/v/release/allenqlu2019/Codex-Monitor-Bar)](https://github.com/allenqlu2019/Codex-Monitor-Bar/releases/latest) [![MIT License](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
 
 See your Codex quota and conversation usage in the ChatGPT desktop composer on Windows. The inline bar shows 5-hour and weekly quota remaining, estimated token throughput, conversation token total, cache hit rate, and context usage.
 
@@ -10,7 +12,7 @@ See your Codex quota and conversation usage in the ChatGPT desktop composer on W
 
 ## Install and use
 
-1. On the [Releases page](https://github.com/LitingYan-QLU/Codex-Monitor-Bar/releases/latest), download `Codex-Monitor-Bar-1.0.0-windows-x64.zip` under **Assets**. Extract the entire ZIP to a folder.
+1. On the [Releases page](https://github.com/allenqlu2019/Codex-Monitor-Bar/releases/latest), download the ZIP ending in `-windows-x64.zip` under **Assets**. Extract the entire ZIP to a folder.
 2. Run `Install.cmd`. The package includes Python and installs for the current Windows user. Administrator access is unnecessary.
 3. Let active tasks finish, then quit ChatGPT completely, including the system tray process. Open **ChatGPT · Status Bar** from the Start menu and enter a Codex conversation. Use this shortcut for future launches. You can pin it to the taskbar.
 4. Hover over the bar or focus it with **Tab** to see reset times and full token counts. Press **Esc** to dismiss the card. A dash marks unavailable data.
@@ -42,4 +44,6 @@ The monitor reads local Codex session logs and asks the bundled Codex CLI for yo
 
 ## Source and credits
 
-Build instructions and tests are documented in the [technical guide](WINDOWS.md). This community edition is based on [Kevin Ke's Codex Monitor](https://github.com/KevinKE93/Codex-Monitor). See the [MIT license](LICENSE) and [third-party notices](THIRD_PARTY_NOTICES.md).
+The [development guide](docs/development.md) covers the directory structure, builds, and tests. The optional [Codex help plugin](docs/codex-plugin.md) provides installation and troubleshooting guidance. Its skill is distributed through the repository marketplace. The visual bar uses the Windows installer above.
+
+This community edition is based on [Kevin Ke's Codex Monitor](https://github.com/KevinKE93/Codex-Monitor). See the [MIT license](LICENSE) and [third-party notices](THIRD_PARTY_NOTICES.md).

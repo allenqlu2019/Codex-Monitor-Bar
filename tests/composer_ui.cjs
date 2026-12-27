@@ -3,7 +3,7 @@ const {chromium} = require("playwright");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const fs = require("node:fs");
-const src = fs.readFileSync(path.join(__dirname, "../scripts/composer_status.js"), "utf8");
+const src = fs.readFileSync(path.join(__dirname, "../src/composer_status.js"), "utf8");
 const id = "#codex-monitor-composer-status";
 const fake = {
   thread:"11111111-1111-1111-1111-111111111111",

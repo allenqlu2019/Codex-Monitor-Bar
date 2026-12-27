@@ -1,0 +1,29 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "codex-monitor-bar-help",
+  "version": "1.1.0",
+  "description": "Setup, metric explanations, and troubleshooting for the Codex Monitor Bar desktop companion.",
+  "homepage": "https://github.com/allenqlu2019/Codex-Monitor-Bar",
+  "repository": "https://github.com/allenqlu2019/Codex-Monitor-Bar",
+  "license": "MIT",
+  "keywords": [
+    "codex",
+    "windows",
+    "usage",
+    "status-bar"
+  ],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Codex Monitor Bar Help",
+        "shortDescription": "Setup and troubleshooting for the Windows composer status bar.",
+        "developerName": "allenqlu2019",
+        "category": "Productivity",
+        "defaultPrompt": [
+          "Help me set up Codex Monitor Bar on Windows.",
+          "Help me diagnose why my Codex usage metrics are missing."
+        ]
+      }
+    }
+  }
+}

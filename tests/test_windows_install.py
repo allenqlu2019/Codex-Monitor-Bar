@@ -41,7 +41,7 @@ $before=(Get-FileHash -LiteralPath $js).Hash
 Invoke-StatusBarSetup @opts
 if ((Get-FileHash -LiteralPath $js).Hash -ne $before) {throw 'Reinstall was not idempotent'}
 # An invalid replacement should fail the installed runtime's import test, then roll back.
-$bad = Join-Path $Package 'scripts\context_token_injector.py'
+$bad = Join-Path $Package 'src\context_token_injector.py'
 $oldBytes = [IO.File]::ReadAllBytes($bad)
 $installedBad = Join-Path $installed 'scripts\context_token_injector.py'
 $oldHash = (Get-FileHash -LiteralPath $installedBad).Hash
@@ -81,6 +81,7 @@ class WindowsInstallationTests(unittest.TestCase):
                 for name in ("LICENSE", "Install.cmd", "Uninstall.cmd"):
                     shutil.copy(ROOT / name, package)
                 shutil.copytree(ROOT / "scripts", package / "scripts", ignore=shutil.ignore_patterns("__pycache__"))
+                shutil.copytree(ROOT / "src", package / "src", ignore=shutil.ignore_patterns("__pycache__"))
             case = root / "install-test.ps1"
             case.write_text(SETUP_TEST, encoding="utf-8-sig")
             env = os.environ.copy()

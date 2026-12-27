@@ -128,7 +128,16 @@ function Invoke-StatusBarSetup {
                 $python = Join-Path (Split-Path -Parent $pythonw) 'python.exe'
             }
             foreach ($name in ($required + $optional)) {
-                $file = Join-Path $source $name
+                # Keep the installed paths from v1.0 for in-place upgrades.
+                $relative = switch ($name) {
+                    'WINDOWS.md' { 'docs\windows.md' }
+                    { $_ -in @('scripts\composer_metrics.py', 'scripts\composer_status.js',
+                               'scripts\context_token_injector.py', 'scripts\context_token_inspector.py') } {
+                        'src\' + (Split-Path -Leaf $name)
+                    }
+                    default { $name }
+                }
+                $file = Join-Path $source $relative
                 if (Test-Path -LiteralPath $file -PathType Leaf) {
                     $sources[$name] = $file
                 } elseif ($name -in $required) { throw "Incomplete package. Missing $name" }

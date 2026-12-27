@@ -30,6 +30,9 @@ $appName = [IO.Path]::GetFileNameWithoutExtension($AppPath)
 if (-not $PythonPath) { $PythonPath = (Get-Command python.exe -ErrorAction Stop).Source }
 $PythonPath = (Resolve-Path -LiteralPath $PythonPath).Path
 $injector = Join-Path $PSScriptRoot 'context_token_injector.py'
+if (-not (Test-Path -LiteralPath $injector -PathType Leaf)) {
+    $injector = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\src\context_token_injector.py')).Path
+}
 $statusFile = Join-Path $env:LOCALAPPDATA "CodexMonitor\composer-$Port.status"
 
 function Test-ListenerPresent {

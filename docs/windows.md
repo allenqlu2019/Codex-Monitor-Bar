@@ -2,9 +2,9 @@
 
 在微软商店版 ChatGPT 的 Codex 输入框里查看剩余额度、生成速度、当前对话累计 Token、缓存命中率和上下文占用。基于 Kevin Ke 的 Codex Monitor 改编的社区工具，与 OpenAI 及原项目维护者没有隶属关系。
 
-[浅色预览](assets/composer-light.png) · [深色预览](assets/composer-dark.png) · [English quick start](#english-quick-start)
+[浅色预览](../assets/composer-light.png) · [深色预览](../assets/composer-dark.png) · [English quick start](#english-quick-start)
 
-![悬停查看详情，示例数据](assets/composer-light.png)
+![悬停查看详情，示例数据](../assets/composer-light.png)
 
 ## 安装
 
@@ -64,4 +64,4 @@ python -B -m unittest discover -s tests -p 'test_windows_install.py'
 
 浏览器测试仅开发时需要 Node.js、Playwright 和 Chromium。在已安装 Playwright 的环境运行 `node tests/composer_ui.cjs`。如使用现有 Chrome，可用 `CHROME_PATH` 指向可执行文件。测试页面使用虚构数据。
 
-本项目保留上游 MIT 许可。第三方组件及 Python 运行时许可见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 和 [LICENSE](LICENSE)。
+本项目保留上游 MIT 许可。第三方组件及 Python 运行时许可见 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) 和 [LICENSE](../LICENSE)。Codex 帮助插件的安装见 [Codex 指南](codex-plugin.md)。

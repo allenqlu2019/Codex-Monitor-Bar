@@ -1,0 +1,20 @@
+{
+  "name": "codex-monitor-bar",
+  "interface": {
+    "displayName": "Codex Monitor Bar"
+  },
+  "plugins": [
+    {
+      "name": "codex-monitor-bar-help",
+      "source": {
+        "source": "local",
+        "path": "./plugins/codex-monitor-bar"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

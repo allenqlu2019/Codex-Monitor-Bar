@@ -1,6 +1,8 @@
 # Codex Monitor Bar
 
-[English](README.md) · [下载发布包](https://github.com/LitingYan-QLU/Codex-Monitor-Bar/releases/latest) · [技术文档](WINDOWS.md)
+[English](README.md) · [下载发布包](https://github.com/allenqlu2019/Codex-Monitor-Bar/releases/latest) · [Windows 指南](docs/windows.md) · [Codex 帮助插件](docs/codex-plugin.md)
+
+[![Windows CI](https://github.com/allenqlu2019/Codex-Monitor-Bar/actions/workflows/windows.yml/badge.svg)](https://github.com/allenqlu2019/Codex-Monitor-Bar/actions/workflows/windows.yml) [![最新版本](https://img.shields.io/github/v/release/allenqlu2019/Codex-Monitor-Bar)](https://github.com/allenqlu2019/Codex-Monitor-Bar/releases/latest) [![MIT 许可](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
 
 在 Windows 版 ChatGPT 的 Codex 输入框底栏查看六项指标，包括 5 小时与每周剩余额度、估算生成速度、当前对话累计 Token、缓存命中率和上下文占用。
 
@@ -10,7 +12,7 @@
 
 ## 安装和使用
 
-1. 打开 [Releases](https://github.com/LitingYan-QLU/Codex-Monitor-Bar/releases/latest)，从 **Assets** 下载 `Codex-Monitor-Bar-1.0.0-windows-x64.zip`，完整解压到一个文件夹。
+1. 打开 [Releases](https://github.com/allenqlu2019/Codex-Monitor-Bar/releases/latest)，从 **Assets** 下载以 `-windows-x64.zip` 结尾的文件，完整解压到一个文件夹。
 2. 双击 `Install.cmd`。安装包内置 Python，只为当前 Windows 用户安装，无需管理员权限。
 3. 等当前任务结束，完全退出 ChatGPT，包括系统托盘里的进程。从开始菜单打开 **ChatGPT · Status Bar**，进入 Codex 对话。以后用这个入口启动，也可以将它固定到任务栏。
 4. 将鼠标放在底栏上，或按 **Tab** 聚焦，可查看额度重置时间和完整 Token 数。按 **Esc** 关闭提示卡片。暂缺的数据以 `—` 显示。
@@ -42,4 +44,6 @@
 
 ## 源码和署名
 
-构建与测试方法见[技术文档](WINDOWS.md)。此社区版基于 [Kevin Ke 的 Codex Monitor](https://github.com/KevinKE93/Codex-Monitor)。详见 [MIT 许可](LICENSE) 和[第三方许可说明](THIRD_PARTY_NOTICES.md)。
+目录结构、构建和测试方法见[开发文档](docs/development.md)。仓库也提供可选的 [Codex 帮助插件](docs/codex-plugin.md)，可在 Codex 里查询安装步骤和排查方法。显示底栏仍需使用上面的 Windows 安装包。
+
+此社区版基于 [Kevin Ke 的 Codex Monitor](https://github.com/KevinKE93/Codex-Monitor)。详见 [MIT 许可](LICENSE) 和[第三方许可说明](THIRD_PARTY_NOTICES.md)。
