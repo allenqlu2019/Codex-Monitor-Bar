@@ -6,9 +6,9 @@
 
 See your Codex quota and conversation usage in the ChatGPT desktop composer on Windows. The inline bar shows 5-hour and weekly quota remaining, estimated token throughput, conversation token total, cache hit rate, and context usage.
 
-![Status bar and quota details in light mode using sample data](assets/composer-light.png)
-
-[Dark-mode preview](assets/composer-dark.png)
+| Light mode | Dark mode |
+| :---: | :---: |
+| ![Status bar and quota details in light mode using sample data](assets/composer-light.png) | ![Status bar and quota details in dark mode using sample data](assets/composer-dark.png) |
 
 ## Install and use
 

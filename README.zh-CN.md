@@ -6,9 +6,9 @@
 
 在 Windows 版 ChatGPT 的 Codex 输入框底栏查看六项指标，包括 5 小时与每周剩余额度、估算生成速度、当前对话累计 Token、缓存命中率和上下文占用。
 
-![浅色模式下的底栏与悬停详情，图中为示例数据](assets/composer-light.png)
-
-[深色模式预览](assets/composer-dark.png)
+| 浅色模式 | 深色模式 |
+| :---: | :---: |
+| ![浅色模式下的底栏与悬停详情，图中为示例数据](assets/composer-light.png) | ![深色模式下的底栏与悬停详情，图中为示例数据](assets/composer-dark.png) |
 
 ## 安装和使用
 
