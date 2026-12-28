@@ -26,10 +26,13 @@
 | 5h、周 | Codex 账号 300 分钟和 10,080 分钟窗口的剩余额度。已用百分比向上取整后从 100 扣除。剩余不超过 20% 时以橙色提醒。 |
 | tok/s | 本轮累计输出增量除以消息和推理计时区间的并集。包含模型输出的推理或工具参数，工具执行耗时不单独计入。这是估算值，无法等同于瞬时流式速度。 |
 | tok | 当前对话日志累计 Token，包含重复输入和缓存输入。悬停可看完整数字。它与计费金额、上下文长度的含义不同。 |
+| API 预估费用（USD） | 悬停查看。按日志中每次可计价请求的模型和 [OpenAI API 标准文本费率](https://developers.openai.com/api/docs/pricing)，分别计算未缓存输入、缓存输入和输出。超过 272,000 输入 Token 的请求使用长上下文费率。缺少模型价格或请求明细时标记为「部分」，没有可计价记录时显示 `—`。 |
 | 缓存 | 当前对话累计缓存输入 Token 占累计输入 Token 的比例。 |
 | 上下文 | 最近请求的输入 Token 占记录的模型上下文窗口的比例。 |
 
 悬停约 0.2 秒或用 Tab 聚焦可查看详情和本地时区的重置时间。按 Esc 收起。空间不足时会逐步缩短标签、保留额度或缩为图标，完整数据仍在提示卡片内。缺少数据时显示 `—`。新会话、未完成首轮输出或不提供额度的账号都可能暂时缺少部分数值。
+
+美元金额是 API 文本用量估算，适用于内置费率覆盖的 GPT-6 模型。估算采用标准速度，未计入缓存写入、工具调用等附加费用。订阅用量以 Codex 额度显示为准。
 
 ## 数据与排查
 
@@ -44,6 +47,8 @@
 等任务结束并完全退出 ChatGPT 后，解压新版并再次双击 **Install.cmd**。安装器会检查已安装文件，遇到本地修改会停止并提示，避免覆盖修改。请先备份自己的改动。卸载时双击发布包或 `%LOCALAPPDATA%\CodexMonitor\bar` 里的 **Uninstall.cmd**，再视需要取消固定快捷方式。个人修改的文件、额外文件、诊断日志与 ChatGPT 数据会保留。
 
 ## English quick start
+
+The hover panel estimates the conversation's USD cost at [OpenAI Standard API text rates](https://developers.openai.com/api/docs/pricing) for supported GPT-6 models. It prices uncached input, cached input, and output separately. It marks incomplete pricing as partial and excludes cache writes and separate tool fees. Codex account quotas are shown separately.
 
 Windows 11 x64 with Microsoft Store ChatGPT installed and signed in. Extract the **windows-x64.zip** bundle, run **Install.cmd** and let active tasks finish. Quit ChatGPT fully, including its tray process. Launch and pin **ChatGPT · Status Bar** from Start. Hover or focus with Tab for full counts and local reset times. Esc dismisses the panel. A dash means data is unavailable. Speed is a per-turn estimate.
 

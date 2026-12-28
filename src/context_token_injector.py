@@ -1510,7 +1510,7 @@ def composer_session(paths: list[str], thread: str) -> Path | None:
 
 
 class ComposerInjection:
-    VERSION = 7
+    VERSION = 8
 
     def __init__(self, roots: list[str]):
         self.roots = roots

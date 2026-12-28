@@ -7,7 +7,7 @@ const src = fs.readFileSync(path.join(__dirname, "../src/composer_status.js"), "
 const id = "#codex-monitor-composer-status";
 const fake = {
   thread:"11111111-1111-1111-1111-111111111111",
-  metrics:{total:26503419, tps:120, cache:96.8, context:35.5},
+  metrics:{total:26503419, tps:120, cache:96.8, context:35.5, cost:{usd:1.234, partial:false}},
   quota:{fiveHour:{remaining:34, resetsAt:1900001111}, weekly:{remaining:54, resetsAt:1900322222}}
 };
 (async () => {
@@ -37,6 +37,7 @@ const fake = {
     await page.waitForTimeout(340);
     assert.equal(await tip.getAttribute("data-open"),"");
     assert.match(await tip.innerText(),/26,503,419/);
+    assert.match(await tip.innerText(),/API 预估费用（USD）\s+\$1\.23/);
     assert.match(await tip.innerText(),/重置/);
     for(const theme of ["light","dark"]){
       await page.evaluate(theme => document.documentElement.className=theme, theme);
@@ -110,11 +111,14 @@ const fake = {
     assert.match(await bar.innerText(), /54%/);
     await inject({...fake, thread: otherThread, metrics: {...fake.metrics, total: 3210}});
     assert.equal(await bar.locator(".tokens .cm-value").textContent(), "3.2K");
+    await inject({...fake, thread: otherThread, metrics: {total:3210, cost:{usd:0.001, partial:true}}});
+    assert.match(await bar.getAttribute("aria-label"), /Est\. API cost \(USD\) < \$0\.01 \(partial\)/);
 
     // A new conversation can have a portal before an ID is assigned.
     await page.evaluate(() => document.querySelector("main [data-above-composer-portal]").removeAttribute("data-above-composer-conversation-id"));
     assert.equal(await activeThread(), null);
     await page.waitForFunction(() => document.querySelector("#codex-monitor-composer-status .tokens .cm-value")?.textContent === "—");
+    assert.match(await bar.getAttribute("aria-label"), /Est\. API cost \(USD\) —/);
     await page.evaluate(() => document.querySelector("main [data-above-composer-portal]").remove());
     assert.equal(await activeThread(), otherThread); // Legacy composer with only a sidebar ID.
 

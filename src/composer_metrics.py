@@ -16,12 +16,26 @@ from threading import Timer
 import context_token_inspector as inspector
 
 
-_BLOCK_BYTES = 256 * 1024
 _MAX_EVENT_BYTES = 1024 * 1024
 _SAFE_INTEGER = 2**53 - 1  # Exact in the renderer as well as in Python.
 _QUOTA_TIMEOUT = 15
 _QUOTA_INTERVAL = 60
 _QUOTA_MAX_AGE = 300
+
+# Standard text USD per million tokens (input, cached input, output).
+# https://developers.openai.com/api/docs/pricing
+_STANDARD_RATES = {
+    "gpt-6.3-astra": (8.0, 0.40, 40.0),
+    "gpt-6.2-astra": (8.0, 0.40, 40.0),
+    "gpt-6.2-sol": (2.0, 0.10, 10.0),
+    "gpt-6.1-sol": (2.0, 0.10, 10.0),
+    "gpt-6.1-terra": (1.0, 0.05, 5.0),
+    "gpt-6-astra": (10.0, 1.00, 50.0),
+    "gpt-6-sol": (2.0, 0.20, 10.0),
+    "gpt-6-luna": (0.10, 0.01, 0.50),
+}
+_LONG_INPUT_TOKENS = 272_000
+_USAGE_FIELDS = ("input_tokens", "cached_input_tokens", "output_tokens")
 
 
 def _count(value):
@@ -35,18 +49,20 @@ def _usage(info):
 
 def _event(line: bytes) -> dict | None:
     # Avoid decoding large tool results, images and unrelated transcript text.
-    if len(line) > _MAX_EVENT_BYTES or b'"event_msg"' not in line:
-        return None
-    if not any(key in line for key in (b'"token_count"', b'"task_started"', b'"item_completed"')):
+    if not any(key in line for key in (b'"turn_context"', b'"token_count"', b'"task_started"', b'"item_completed"')):
         return None
     try:
         row = json.loads(line)
     except (ValueError, RecursionError):
         return None
-    if not isinstance(row, dict) or row.get("type") != "event_msg":
+    if not isinstance(row, dict):
         return None
     event = row.get("payload")
     if not isinstance(event, dict):
+        return None
+    if row.get("type") == "turn_context":
+        return {"type": "turn_context", "turn_id": event.get("turn_id"), "model": event.get("model")}
+    if row.get("type") != "event_msg":
         return None
     kind = event.get("type")
     if kind == "task_started":
@@ -64,37 +80,28 @@ def _event(line: bytes) -> dict | None:
     return None
 
 
-def _recent_events(handle, start: int, end: int) -> tuple[list[dict], int]:
-    """Read only adjacent complete events, newest first. Stop at the prior usage."""
-    events = []
-    have_start = False
-    position = offset = end
-    carry = b""
-    last_line = True
-    while position > start:
-        size = min(position - start, _BLOCK_BYTES)
-        position -= size
-        handle.seek(position)
-        lines = (handle.read(size) + carry).split(b"\n")
-        if position > start:
-            # A single tool result can span many blocks. Bound the retained suffix.
-            carry = lines.pop(0)[:_MAX_EVENT_BYTES + 1]
-        for line in reversed(lines):
-            event = _event(line)
-            if last_line:
-                # A partial final row may include half a UTF-8 code point. Read it
-                # again after the writer appends the rest, even on the first poll.
-                if line and event is None:
-                    offset -= len(line)
-                last_line = False
-            if event is None:
-                continue
-            events.append(event)
-            if have_start and event["type"] == "token_count":
-                return events, offset
-            if event["type"] == "task_started":
-                have_start = True
-    return events, offset
+def _events(handle, end: int):
+    """Yield complete rows in model order, without retaining transcript contents."""
+    while (start := handle.tell()) < end:
+        line = handle.readline(min(end - start, _MAX_EVENT_BYTES + 1))
+        oversized = len(line) > _MAX_EVENT_BYTES
+        if oversized:
+            while line and not line.endswith(b"\n") and handle.tell() < end:
+                line = handle.readline(min(end - handle.tell(), _MAX_EVENT_BYTES + 1))
+        if not line.endswith(b"\n"):
+            handle.seek(start)
+            return
+        if not oversized and (event := _event(line)) is not None:
+            yield event
+
+
+def _token_counts(usage):
+    if not isinstance(usage, dict):
+        return None
+    inputs, cached, output = (_count(usage.get(name)) for name in _USAGE_FIELDS)
+    if inputs is None or cached is None or output is None or cached > inputs:
+        return None
+    return inputs, cached, output
 
 
 class SessionMetrics:
@@ -113,6 +120,11 @@ class SessionMetrics:
         self._baseline = None
         self._windows = []
         self._elapsed = 0
+        self._model = None
+        self._model_turn = None
+        self._priced_total = None
+        self._cost_partial = False
+        self._token_counts = (0, 0, 0)
 
     def _add_window(self, start: int, end: int):
         # Keep disjoint spans. Chronological inserts append, late or duplicate
@@ -139,23 +151,56 @@ class SessionMetrics:
                     or (size == self._size and stat.st_mtime_ns != self._mtime)
                     or (size > self._size and self._marker != self._checkpoint(handle, self._size))):
                 self._reset(source)
-            events, offset = _recent_events(handle, self._offset, size)
+            handle.seek(self._offset)
+            for event in _events(handle, size):
+                self._apply(event)
+            self._offset = handle.tell()
             self._marker = self._checkpoint(handle, size)
-        self._size, self._mtime, self._offset = size, stat.st_mtime_ns, offset
-        for event in reversed(events):
-            kind = event["type"]
-            if kind == "task_started":
-                self._turn = event.get("turn_id")
-                self._baseline = _count(_usage(self._latest).get("output_tokens")) if self._latest else 0
-                self._windows.clear()
-                self._elapsed = 0
-            elif kind == "token_count":
-                self._latest = event["info"]
-            elif self._baseline is not None and (self._turn is None or event.get("turn_id") == self._turn):
-                start, end = _count(event.get("started_at_ms")), _count(event.get("completed_at_ms"))
-                if start and end and start < end:
-                    self._add_window(start, end)
+        self._size, self._mtime = size, stat.st_mtime_ns
         return self._summary()
+
+    def _apply(self, event):
+        kind = event["type"]
+        if kind == "task_started":
+            self._turn = event.get("turn_id")
+            self._baseline = _count(_usage(self._latest).get("output_tokens")) if self._latest else 0
+            self._windows.clear()
+            self._elapsed = 0
+            if self._turn != self._model_turn:
+                self._model = None
+        elif kind == "turn_context":
+            self._model_turn = event.get("turn_id")
+            model = event.get("model")
+            self._model = model if isinstance(model, str) else None
+        elif kind == "token_count":
+            self._latest = event["info"]
+            self._add_cost(self._latest)
+        elif self._baseline is not None and (self._turn is None or event.get("turn_id") == self._turn):
+            start, end = _count(event.get("started_at_ms")), _count(event.get("completed_at_ms"))
+            if start and end and start < end:
+                self._add_window(start, end)
+
+    def _add_cost(self, info):
+        total = _token_counts(_usage(info))
+        previous = self._token_counts
+        self._token_counts = total
+        if total is None:
+            self._cost_partial = True
+            return
+        if total == previous:
+            return  # Duplicate usage notification, usually carrying the same last request.
+        last = _token_counts(info.get("last_token_usage"))
+        rates = _STANDARD_RATES.get(self._model)
+        delta = tuple(new - old for new, old in zip(total, previous)) if previous is not None else None
+        if delta != last or last is None or rates is None:
+            self._cost_partial = True
+            return
+        inputs, cached, output = last
+        input_rate, cache_rate, output_rate = rates
+        if inputs > _LONG_INPUT_TOKENS:
+            input_rate, cache_rate, output_rate = 2 * input_rate, 2 * cache_rate, 1.5 * output_rate
+        cost = ((inputs - cached) * input_rate + cached * cache_rate + output * output_rate) / 1_000_000
+        self._priced_total = (self._priced_total or 0.0) + cost
 
     @staticmethod
     def _checkpoint(handle, size: int) -> int:
@@ -185,7 +230,8 @@ class SessionMetrics:
             elapsed = self._elapsed
             if elapsed and 0 < delta * 1000 < 100_000 * elapsed:
                 speed = round(delta * 1000 / elapsed, 1)
-        return {"tps": speed, "total": total, "cache": bounded_percent(cache), "context": bounded_percent(context)}
+        return {"tps": speed, "total": total, "cache": bounded_percent(cache), "context": bounded_percent(context),
+                "cost": {"usd": self._priced_total, "partial": self._cost_partial}}
 
 
 def session_metrics(path: Path) -> dict:

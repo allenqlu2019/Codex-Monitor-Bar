@@ -15,7 +15,7 @@
 1. 打开 [Releases](https://github.com/allenqlu2019/Codex-Monitor-Bar/releases/latest)，从 **Assets** 下载以 `-windows-x64.zip` 结尾的文件，完整解压到一个文件夹。
 2. 双击 `Install.cmd`。安装包内置 Python，只为当前 Windows 用户安装，无需管理员权限。
 3. 等当前任务结束，完全退出 ChatGPT，包括系统托盘里的进程。从开始菜单打开 **ChatGPT · Status Bar**，进入 Codex 对话。以后用这个入口启动，也可以将它固定到任务栏。
-4. 将鼠标放在底栏上，或按 **Tab** 聚焦，可查看额度重置时间和完整 Token 数。按 **Esc** 关闭提示卡片。暂缺的数据以 `—` 显示。
+4. 将鼠标放在底栏上，或按 **Tab** 聚焦，可查看额度重置时间、完整 Token 数和 API 预估费用。按 **Esc** 关闭提示卡片。暂缺的数据以 `—` 显示。
 
 **适用环境**为 Windows 11 x64、Windows PowerShell 5.1 和已登录的微软商店版 ChatGPT。已验证应用包 `OpenAI.Codex` 的 `26.1218.6710.0` 版本。浏览器版和便携版尚未纳入测试。
 
@@ -26,6 +26,7 @@
 | 5h、周 | Codex 账号在对应窗口中的剩余额度百分比。悬停可查看本地时区的重置时间。 |
 | tok/s | 根据输出 Token 数和日志时间估算的本轮生成速度。 |
 | tok | 当前对话日志记录的累计 Token。 |
+| API 预估费用（USD） | 悬停详情中显示，按 API 标准文本费率估算当前对话的费用。 |
 | 缓存 | 当前对话累计缓存输入 Token 占累计输入 Token 的比例。 |
 | 上下文 | 最近一次请求的输入 Token 占日志所记模型上下文窗口的比例。 |
 

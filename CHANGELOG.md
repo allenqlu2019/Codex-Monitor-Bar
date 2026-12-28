@@ -1,5 +1,17 @@
 # Changelog
 
+## v1.1.3
+
+### 简体中文
+
+- 在状态栏悬停详情的「累计 Token」下方新增「API 预估费用（USD）」。按日志记录的模型和 [OpenAI API 标准文本费率](https://developers.openai.com/api/docs/pricing)，分别计算未缓存输入、缓存输入和输出，支持对话中途切换模型和长上下文计价。
+- 缺少定价或请求用量时标记为「部分」。估算不含缓存写入和工具调用等附加费用。订阅用量以 Codex 额度显示为准。
+
+### English
+
+- Added an estimated API cost in USD below the cumulative token count in the hover panel. The estimate uses [OpenAI Standard API text rates](https://developers.openai.com/api/docs/pricing) for uncached input, cached input, and output, accounting for model changes and long-context pricing.
+- Estimates are marked partial when pricing or request usage is missing. The estimate excludes cache writes and separate tool fees. Codex subscription quotas are displayed separately.
+
 ## v1.1.2
 
 ### 简体中文

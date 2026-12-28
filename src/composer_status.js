@@ -1,7 +1,7 @@
 ((payload) => {
   const id = "codex-monitor-composer-status";
   const key = "__codexMonitorComposerStatus";
-  const version = 7;
+  const version = 8;
   const previous = window[key];
   if (previous?.version === version) return payload === null ? previous.state() : previous.update(payload);
   previous?.dispose?.();
@@ -64,6 +64,7 @@
   const span = (parent, cls) => make("span", parent, cls);
   const put = (node, value) => { if (node.textContent !== value) node.textContent = value; };
   const icons = {
+    cost: "M8 1.7v12.6m3-10.1H6.5a2 2 0 0 0 0 4h3a2 2 0 1 1 0 4H5",
     speed: "M9.4 1.4 3 9h4.3l-.8 5.6L13 6.8H8.7z",
     tokens: "m8 1.8 6.2 3.1L8 8 1.8 4.9zM1.8 8 8 11.1 14.2 8M1.8 11.1 8 14.2l6.2-3.1",
     cache: "M2.3 5.5a5.9 5.9 0 1 1-.1 4.7M2.2 2.3v3.5h3.5m0 2.2 1.6 1.7 3.2-3.4",
@@ -173,14 +174,15 @@
     return {node, name, value, time, progress};
   });
   const section = make("div", panel, "cm-heading cm-section");
-  const stats = fields.slice(2).map(field => {
+  const stats = ["speed", "tokens", "cost", "cache", "context"].map(name => {
     const row = make("div", panel, "cm-detail cm-stat");
-    icon(row, field.name);
+    icon(row, name);
     return {label: span(row), value: span(row, "cm-value")};
   });
 
   const number = new Intl.NumberFormat("en", {maximumFractionDigits: 1});
   const compact = new Intl.NumberFormat("en", {notation: "compact", maximumFractionDigits: 1});
+  const dollars = new Intl.NumberFormat("en-US", {style: "currency", currency: "USD"});
   const clock = new Intl.DateTimeFormat("en-GB", {hour: "2-digit", minute: "2-digit"});
   const percent = n => Number.isFinite(n) ? number.format(n) + "%" : "—";
   const bounded = n => Number.isFinite(n) ? Math.min(100, Math.max(0, n)) : 0;
@@ -289,8 +291,8 @@
       const total = Number.isSafeInteger(data.total);
       const values = [percent(quota[0]?.remaining), percent(quota[1]?.remaining), speed,
         total ? compact.format(data.total) : "—", percent(data.cache), percent(data.context)];
-      const descriptions = zh ? ["5 小时", "每周", "生成速度（本轮估算）", "累计 Token", "缓存命中率", "上下文占用"] :
-        ["5 hours", "Weekly", "Est. speed this turn", "Total tokens", "Cache hit rate", "Context used"];
+      const descriptions = zh ? ["5 小时", "每周", "生成速度（本轮估算）", "累计 Token", "API 预估费用（USD）", "缓存命中率", "上下文占用"] :
+        ["5 hours", "Weekly", "Est. speed this turn", "Total tokens", "Est. API cost (USD)", "Cache hit rate", "Context used"];
       if (lastLang !== zh) {
         put(heading, zh ? "剩余额度" : "Remaining quota");
         put(section, zh ? "当前对话" : "Current conversation");
@@ -314,7 +316,13 @@
           date.toLocaleDateString(zh ? "zh-CN" : "en", {month:"short", day:"numeric"}) + " " + clock.format(date) : "";
         put(q.time, when ? (zh ? when + " 重置" : "Resets " + when) : (zh ? "重置时间未知" : "Reset unknown"));
       });
-      const detail = [speed === "—" ? speed : speed + " tok/s", total ? number.format(data.total) : "—", ...values.slice(4)];
+      const usd = data.cost?.usd;
+      let cost = "—";
+      if (Number.isFinite(usd) && usd >= 0) {
+        cost = usd > 0 && usd < 0.01 ? "< $0.01" : dollars.format(usd);
+        if (data.cost.partial) cost += zh ? "（部分）" : " (partial)";
+      }
+      const detail = [speed === "—" ? speed : speed + " tok/s", total ? number.format(data.total) : "—", cost, ...values.slice(4)];
       stats.forEach((s, i) => {
         put(s.label, descriptions[i + 2]);
         put(s.value, detail[i]);

@@ -15,7 +15,7 @@ See your Codex quota and conversation usage in the ChatGPT desktop composer on W
 1. On the [Releases page](https://github.com/allenqlu2019/Codex-Monitor-Bar/releases/latest), download the ZIP ending in `-windows-x64.zip` under **Assets**. Extract the entire ZIP to a folder.
 2. Run `Install.cmd`. The package includes Python and installs for the current Windows user. Administrator access is unnecessary.
 3. Let active tasks finish, then quit ChatGPT completely, including the system tray process. Open **ChatGPT · Status Bar** from the Start menu and enter a Codex conversation. Use this shortcut for future launches. You can pin it to the taskbar.
-4. Hover over the bar or focus it with **Tab** to see reset times and full token counts. Press **Esc** to dismiss the card. A dash marks unavailable data.
+4. Hover over the bar or focus it with **Tab** to see reset times, full token counts, and the estimated API cost in USD. Press **Esc** to dismiss the card. A dash marks unavailable data.
 
 **Requirements** — Windows 11 x64, Windows PowerShell 5.1, and the Microsoft Store edition of ChatGPT with an active sign-in. Tested with package `OpenAI.Codex` version `26.1218.6710.0`. Browser and portable editions are outside the tested scope.
 
@@ -26,6 +26,7 @@ See your Codex quota and conversation usage in the ChatGPT desktop composer on W
 | 5h and Week | The account's remaining percentages for the 5-hour and weekly Codex windows. Hover for local reset times. |
 | tok/s | An estimate for the current turn based on output token counts and recorded generation timing. |
 | tok | The cumulative token count recorded for the current conversation. |
+| Est. API cost (USD) | The conversation's estimated cost at Standard API text rates, shown in the hover panel. |
 | Cache | The percentage of recorded conversation input tokens that came from cache. |
 | Ctx | Latest request input tokens as a percentage of the recorded model context window. |
 
