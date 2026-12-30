@@ -15,7 +15,9 @@
 3. 等手头任务结束后，完全退出 ChatGPT，包括系统托盘里的进程。打开开始菜单里的 **ChatGPT · Status Bar**，进入 Codex 对话。首次连接和读取额度可能需要数秒。
 4. 右键把 **ChatGPT · Status Bar** 固定到任务栏。保留原版图标作为备用。原版入口、系统自动重开和应用更新后的自动重启可能跳过状态栏。
 
-**使用前须知**　状态栏使用 Electron 的本地调试端口 `127.0.0.1:9222`。同一台电脑上的其他进程可能通过这个端口查看或操作应用。请只在可信、个人使用的环境启用，不要将端口转发到网络。退出应用后端口随应用关闭。需要停用时完全退出应用，再从原版入口启动。
+**使用前须知**　新启动 ChatGPT 时，启动器向 Windows 申请临时端口，让 [Electron 调试接口](https://www.electronjs.org/docs/latest/api/command-line-switches#--remote-debugging-portport) 监听 `127.0.0.1`。重复点击会复用已核验的实例，包括升级前已启动的 9222 端口。启动器检查可执行文件、监听地址和进程，后台进程在连接和重连时通过 [Windows TCP 表](https://learn.microsoft.com/en-us/windows/win32/api/iphlpapi/nf-iphlpapi-getextendedtcptable) 核对监听者与实际连接对端的进程号。无法核验就停止发送数据并等待重试。
+
+这些检查帮助工具条连到正确的窗口。同机其他程序仍可能访问该端口，请仅在可信电脑上使用，避免端口转发。要停用调试接口，完全退出 ChatGPT 后从原版入口启动。
 
 本工具没有代码签名。仅运行来自可信来源并校验过的文件。安装和启动脚本在独立的 Windows PowerShell 进程中运行，使用进程级 `-ExecutionPolicy Bypass`，不写入系统执行策略。受管理设备上的组织策略可能阻止运行。
 
@@ -28,18 +30,33 @@
 | tok | 当前对话日志累计 Token，包含重复输入和缓存输入。悬停可看完整数字。它与计费金额、上下文长度的含义不同。 |
 | API 预估费用（USD） | 悬停查看。按日志中每次可计价请求的模型和 [OpenAI API 标准文本费率](https://developers.openai.com/api/docs/pricing)，分别计算未缓存输入、缓存输入和输出。超过 272,000 输入 Token 的请求使用长上下文费率。缺少模型价格或请求明细时标记为「部分」，没有可计价记录时显示 `—`。 |
 | 缓存 | 当前对话累计缓存输入 Token 占累计输入 Token 的比例。 |
-| 上下文 | 最近请求的输入 Token 占记录的模型上下文窗口的比例。 |
+| 上下文 | 最近请求的输入 Token 占记录的模型上下文窗口的比例。卡片内显示日志中的模型和已用量 / 窗口容量。液位表示已用比例，达到 85% 时以橙色提醒。窄屏使用横条。 |
 
-悬停约 0.2 秒或用 Tab 聚焦可查看详情和本地时区的重置时间。按 Esc 收起。空间不足时会逐步缩短标签、保留额度或缩为图标，完整数据仍在提示卡片内。缺少数据时显示 `—`。新会话、未完成首轮输出或不提供额度的账号都可能暂时缺少部分数值。
+悬停约 0.2 秒或用 Tab 聚焦可查看详情和本地时区的重置时间。窗口较矮时，聚焦后可用上下方向键或 Page Up / Page Down 滚动，按 Esc 收起。底栏较窄时优先保留额度、速度和上下文，再缩为两项额度或图标。单项数据缺失时显示 `—`。
 
-美元金额是 API 文本用量估算，适用于内置费率覆盖的 GPT-6 模型。估算采用标准速度，未计入缓存写入、工具调用等附加费用。订阅用量以 Codex 额度显示为准。
+额度来自账号，会话用量来自本地日志。即使有剩余额度，打开新对话后仍可能需要等待首次用量记录。卡片会提示当前正在等待对话、等待日志、等待用量还是读取失败。若长时间等待日志，请确认 `CODEX_HOME` 与桌面客户端使用的目录一致。切换对话会立即清空上个对话的数值，切换模型后会等待与新窗口匹配的用量。
+
+美元金额是按本地表格计算的 API 文本用量估算，未计入缓存写入、工具调用等附加费用。订阅用量以 Codex 额度显示为准。
+
+## 维护费率
+
+源码运行时直接修改 `src\pricing.json`。Windows 安装版的默认表在 `%LOCALAPPDATA%\CodexMonitor\bar\scripts\pricing.json`。如需跨版本保留个人价格，请将整份表复制到安装目录外，将用户环境变量 `CODEX_MONITOR_PRICING` 设为该副本的绝对路径，然后重启工具条。指定的文件会替换整张默认表。安装器会保留本地改动，直接修改已安装的默认表会使升级暂停。
+
+| 字段 | 用途 |
+| --- | --- |
+| `models` | 用日志中的完整模型名作为键。每个模型填写 `input`、`cached_input`、`output`，依次代表未缓存输入、缓存输入、输出单价。 |
+| `currency`、`tokens_per_unit` | 币种使用 `USD`，默认单价对应 1,000,000 Token。 |
+| `long_context.above_input_tokens` | 单次请求的输入 Token 严格超过此值才启用长上下文倍率。 |
+| `long_context.multipliers` | 依次配置三类 Token 的倍率。 |
+
+以 UTF-8 保存。底栏默认每两秒检查一次，表内规则变动后，当前对话中所有可计价请求都会按新表重新估算。表缺失或格式错误时，费用显示 `—`，其余指标继续更新。修复后会自动恢复。费率来源链接仅供人工核对，程序不会自动下载价格。
 
 ## 数据与排查
 
 - 每 2 秒检查活动会话的本地日志。默认目录为 `%USERPROFILE%\.codex\sessions` 和 `archived_sessions`，也支持 `CODEX_HOME`。不会修改聊天记录。通过本机调试接口向输入框传递当前会话标识和统计值。
 - 每分钟通过桌面版附带的 Codex CLI 查询一次已登录账号的限额。这一步可能访问官方账号服务。请求失败时最多沿用 5 分钟内仍有效的额度。工具没有额外的遥测或第三方统计服务。
 - 没有底栏时，检查是否已从原图标启动或仍有托盘进程，再检查 `%LOCALAPPDATA%\CodexMonitor\launcher.log`。出现端口归属冲突时停止连接，不要强行结束未知进程。诊断记录保存在本机，对外分享前请检查并脱敏。
-- 同目录的 `composer-9222.status` 记录进程号和显示状态。`attached` 表示已显示，`waiting` 表示等待输入框，`stopped` 表示后台进程已退出。页面结构、调试参数或日志格式发生变化时可能需要更新插件。
+- 查看该目录内与本次启动对应的 `composer-<端口号>.status`。`attached` 表示已显示，`waiting` 表示等待输入框，`reconnecting` 表示等待重新连接，`stopped` 表示后台进程已退出。页面结构、调试参数或日志格式发生变化时可能需要更新插件。
 - 软件会按已安装的商店包查找当前版本，不会修改应用安装目录，也不会自动替换其他快捷方式。
 
 ## 更新和卸载
@@ -52,7 +69,9 @@ The hover panel estimates the conversation's USD cost at [OpenAI Standard API te
 
 Windows 11 x64 with Microsoft Store ChatGPT installed and signed in. Extract the **windows-x64.zip** bundle, run **Install.cmd** and let active tasks finish. Quit ChatGPT fully, including its tray process. Launch and pin **ChatGPT · Status Bar** from Start. Hover or focus with Tab for full counts and local reset times. Esc dismisses the panel. A dash means data is unavailable. Speed is a per-turn estimate.
 
-This independent community tool enables local debugging on **127.0.0.1:9222**. Other local programs may access or control the app. Use a trusted machine and never forward this port. The monitor reads local session logs and uses the signed-in Codex CLI to request quotas. The unsigned scripts set PowerShell execution policy for their process only. The bundled runtime needs no separate Python installation. Quit the app before reinstalling or running **Uninstall.cmd**. Existing app data and unrelated files are preserved.
+The shortcut requests a dynamic port on **127.0.0.1** and checks the app path, listener, and connected process. Other local programs may access or control the app. Use a trusted machine and never forward this port. The monitor reads local session logs and uses the signed-in Codex CLI to request quotas. The unsigned scripts set PowerShell execution policy for their process only. The bundled runtime needs no separate Python installation. Quit the app before reinstalling or running **Uninstall.cmd**. Existing app data and unrelated files are preserved.
+
+For custom rates, copy the complete `pricing.json` outside the installation and set `CODEX_MONITOR_PRICING` to its absolute path before starting the monitor. Saving changes reprices the active conversation. A missing or invalid table disables only the cost estimate.
 
 ## 从源码构建
 
@@ -67,6 +86,6 @@ $env:MONITOR_TEST_ZIP = (Resolve-Path 'dist/*-windows-x64.zip').Path
 python -B -m unittest discover -s tests -p 'test_windows_install.py'
 ```
 
-浏览器测试仅开发时需要 Node.js、Playwright 和 Chromium。在已安装 Playwright 的环境运行 `node tests/composer_ui.cjs`。如使用现有 Chrome，可用 `CHROME_PATH` 指向可执行文件。测试页面使用虚构数据。
+浏览器测试仅开发时需要 Node.js 20+、Playwright 和 Chromium，运行方法见[开发说明](development.md)。测试页面和预览图使用虚构数据。
 
 本项目保留上游 MIT 许可。第三方组件及 Python 运行时许可见 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) 和 [LICENSE](../LICENSE)。Codex 帮助插件的安装见 [Codex 指南](codex-plugin.md)。

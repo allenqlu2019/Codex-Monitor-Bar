@@ -13,9 +13,12 @@ import base64
 import hashlib
 import http.client
 import json
+import math
 import os
+import re
 import secrets
 import socket
+import stat
 import struct
 import sys
 import time
@@ -36,18 +39,71 @@ MAX_CDP_BYTES = 8 * 1024 * 1024
 ASSISTANT_DETAIL_ITEM_LIMIT = 40
 DETAIL_SESSION_LIMIT = 6
 DETAIL_CACHE_LIMIT = 24
-_DETAIL_CACHE: dict[str, tuple[int, int, dict[str, Any]]] = {}
+_DETAIL_CACHE: dict[str, tuple[os.stat_result, int, dict[str, Any]]] = {}
 
 
 class CDPError(RuntimeError):
     pass
 
 
+def _windows_devtools_rows(port: int, connected: bool):
+    """Read only matching IPv4 endpoint records, without a subprocess or disk cache."""
+    import ctypes
+
+    # GetExtendedTcpTable with TCP_TABLE_OWNER_PID_LISTENER (3) or OWNER_PID_ALL (5).
+    # MIB_TCPROW_OWNER_PID has six DWORDs. Addresses and ports are network-order.
+    get_table = ctypes.WinDLL("iphlpapi.dll", winmode=0x800).GetExtendedTcpTable  # System32 only
+    dword = ctypes.c_uint32
+    get_table.argtypes = [ctypes.c_void_p, ctypes.POINTER(dword), ctypes.c_int, dword, ctypes.c_int, dword]
+    get_table.restype = dword
+    size = dword(16384)
+    for _ in range(4):
+        buffer = ctypes.create_string_buffer(size.value)
+        result = get_table(buffer, ctypes.byref(size), False, socket.AF_INET, 5 if connected else 3, 0)
+        if result != 122:  # ERROR_INSUFFICIENT_BUFFER; the table may grow between calls.
+            break
+    if result:
+        raise ctypes.WinError(result)
+    row = struct.Struct("<I4sI4sII")
+    count, = struct.unpack_from("<I", buffer)
+    if count > (len(buffer) - 4) // row.size:
+        raise CDPError("Invalid Windows TCP owner table")
+    for i in range(count):
+        state, local, local_port, remote, remote_port, pid = row.unpack_from(buffer, 4 + i * row.size)
+        if socket.ntohs(local_port & 0xffff) == port:
+            yield state, local, remote, socket.ntohs(remote_port & 0xffff), pid
+
+
+def check_devtools_owner(port: int, owner_pid: int | None, sock: socket.socket | None = None) -> None:
+    """Verify the launcher-approved listener and, after connect, the exact server-side socket."""
+    if owner_pid is None or os.name != "nt":
+        return
+    loopback = socket.inet_aton("127.0.0.1")
+    peer_port = sock.getsockname()[1] if sock is not None else None
+    listener = False
+    connected = False
+    try:
+        for state, local, remote, remote_port, pid in _windows_devtools_rows(port, sock is not None):
+            if state == 2:  # MIB_TCP_STATE_LISTEN
+                if local != loopback or pid != owner_pid:
+                    raise CDPError("Unexpected DevTools listener address or process")
+                listener = True
+            elif state == 5 and local == remote == loopback and remote_port == peer_port:
+                # Checking the listener alone misses replacement between the lookup and connect().
+                if pid != owner_pid:
+                    raise CDPError("Unexpected DevTools connection owner")
+                connected = True
+    except (ImportError, AttributeError, OSError) as exc:
+        raise CDPError("Cannot verify Windows DevTools owner") from exc
+    if not listener or (sock is not None and not connected):
+        raise CDPError("No verified DevTools endpoint")
+
+
 class CDPClient:
-    def __init__(self, websocket_url: str, timeout: float = 5.0) -> None:
+    def __init__(self, websocket_url: str, timeout: float = 5.0, *, owner_pid: int | None = None) -> None:
         self.websocket_url = websocket_url
         self.timeout = timeout
-        self.sock = self._connect(websocket_url)
+        self.sock = self._connect(websocket_url, owner_pid)
         self.next_id = 1
 
     def close(self) -> None:
@@ -67,7 +123,10 @@ class CDPClient:
                 continue
             if "error" in message:
                 raise CDPError(str(message["error"]))
-            return message.get("result") or {}
+            result = message.get("result")
+            if not isinstance(result, dict):
+                raise CDPError("Malformed DevTools response")
+            return result
         raise TimeoutError(f"Timed out waiting for CDP response to {method}")
 
     def evaluate(self, expression: str) -> Any:
@@ -80,18 +139,22 @@ class CDPClient:
                 "userGesture": False,
             },
         )
-        remote = result.get("result") or {}
         if "exceptionDetails" in result:
             raise CDPError(str(result["exceptionDetails"]))
+        remote = result.get("result")
+        if not isinstance(remote, dict):
+            raise CDPError("Malformed evaluation result")
         return remote.get("value")
 
-    def _connect(self, websocket_url: str) -> socket.socket:
+    def _connect(self, websocket_url: str, owner_pid: int | None) -> socket.socket:
         parsed = urllib.parse.urlparse(websocket_url)
-        if parsed.scheme != "ws" or parsed.hostname not in {"127.0.0.1", "localhost"}:
-            raise ValueError(f"Unsupported websocket URL: {websocket_url}")
-        port = parsed.port or 80
+        port = parsed.port
+        if not port or not local_debugger_url(websocket_url, port):
+            raise ValueError("Expected a local DevTools page WebSocket")
+        check_devtools_owner(port, owner_pid)
         sock = socket.create_connection(("127.0.0.1", port), timeout=self.timeout)
         try:
+            check_devtools_owner(port, owner_pid, sock)
             self._upgrade(sock, parsed, port)
         except Exception:
             sock.close()
@@ -101,11 +164,8 @@ class CDPClient:
     def _upgrade(self, sock: socket.socket, parsed, port: int) -> None:
         sock.settimeout(self.timeout)
         key = base64.b64encode(os.urandom(16)).decode("ascii")
-        path = parsed.path or "/"
-        if parsed.query:
-            path += f"?{parsed.query}"
         request = (
-            f"GET {path} HTTP/1.1\r\n"
+            f"GET {parsed.path} HTTP/1.1\r\n"
             f"Host: {parsed.hostname}:{port}\r\n"
             "Upgrade: websocket\r\n"
             "Connection: Upgrade\r\n"
@@ -138,9 +198,13 @@ class CDPClient:
         while True:
             opcode, payload = read_websocket_frame(self.sock)
             if opcode == 1:
-                data = json.loads(payload.decode("utf-8"))
+                try:
+                    data = json.loads(payload.decode("utf-8"))
+                except (ValueError, RecursionError) as exc:
+                    raise CDPError("Invalid DevTools message") from exc
                 if isinstance(data, dict):
                     return data
+                raise CDPError("Unexpected DevTools message")
             if opcode == 9:
                 # Chromium may ping long-lived CDP clients. A masked pong keeps
                 # the connection alive across normal ten-second refresh gaps.
@@ -193,10 +257,14 @@ def read_exact(sock: socket.socket, length: int) -> bytes:
     return bytes(chunks)
 
 
-def devtools_targets(port: int) -> list[dict[str, Any]]:
+def devtools_targets(port: int, owner_pid: int | None = None) -> list[dict[str, Any]]:
     # A direct connection neither uses system proxies nor follows redirects.
+    check_devtools_owner(port, owner_pid)
     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
     try:
+        if owner_pid is not None and os.name == "nt":
+            connection.connect()
+            check_devtools_owner(port, owner_pid, connection.sock)
         connection.request("GET", "/json")
         response = connection.getresponse()
         if response.status != 200:
@@ -217,14 +285,10 @@ def devtools_targets(port: int) -> list[dict[str, Any]]:
 
 
 def local_debugger_url(value: Any, port: int) -> bool:
-    if not isinstance(value, str) or not value.isascii() or any(ord(c) < 33 for c in value):
-        return False
-    try:
-        url = urllib.parse.urlparse(value)
-        return (url.scheme == "ws" and url.hostname in {"127.0.0.1", "localhost"}
-                and url.port == port and not url.username and not url.password and not url.fragment)
-    except ValueError:
-        return False
+    return isinstance(value, str) and bool(re.fullmatch(
+        rf"(?i:ws://(?:127\.0\.0\.1|localhost)):{port}/devtools/page/[a-zA-Z0-9_-]{{1,128}}",
+        value, re.ASCII,
+    ))
 
 
 def select_target(targets: list[dict[str, Any]]) -> dict[str, Any]:
@@ -244,7 +308,7 @@ def select_target(targets: list[dict[str, Any]]) -> dict[str, Any]:
 
 def is_codex_renderer_target(target: dict[str, Any]) -> bool:
     url = str(target.get("url") or "").lower().split("?", 1)[0].split("#", 1)[0]
-    return url == "app://-/index.html" or url.startswith("app://codex/")
+    return url in {"app://-/index.html", "app://codex/", "app://codex/index.html"}
 
 
 def target_score(target: dict[str, Any]) -> int:
@@ -424,27 +488,25 @@ def build_payload(
 
 
 def cached_session_detail(path: str, summary: dict[str, Any]) -> dict[str, Any]:
-    try:
-        stat = Path(path).stat()
-        signature = (stat.st_mtime_ns, stat.st_size)
-    except OSError:
-        return inspector.parse_session_detail(path, summary=summary)
-
-    cached = _DETAIL_CACHE.get(path)
-    if cached:
-        cached_mtime, cached_offset, parsed = cached
-        if cached_mtime == signature[0] and cached_offset == signature[1]:
-            return parsed
-        if signature[1] > cached_offset:
-            rows, next_offset = inspector.read_jsonl_from_offset(path, cached_offset)
-            inspector.extend_session_detail(parsed, rows, summary=summary)
-            _DETAIL_CACHE[path] = (signature[0], next_offset, parsed)
-            return parsed
-
-    parsed = inspector.parse_session_detail(path, summary=summary)
+    with Path(path).open("rb") as handle:
+        info = os.fstat(handle.fileno())
+        cached = _DETAIL_CACHE.get(path)
+        parsed = {}
+        if cached and os.path.samestat(cached[0], info):
+            previous, offset, detail = cached
+            if previous.st_size == info.st_size and previous.st_mtime_ns == info.st_mtime_ns:
+                return detail
+            if info.st_size > previous.st_size:
+                # Do not keep partially applied rows in the cache after a read error.
+                del _DETAIL_CACHE[path]
+                parsed = detail
+                handle.seek(offset)
+        rows = inspector.complete_jsonl_rows(handle, info.st_size)
+        inspector.extend_session_detail(parsed, rows, summary=summary)
+        next_offset = handle.tell()
     if path not in _DETAIL_CACHE and len(_DETAIL_CACHE) >= DETAIL_CACHE_LIMIT:
         _DETAIL_CACHE.pop(next(iter(_DETAIL_CACHE)))
-    _DETAIL_CACHE[path] = (signature[0], signature[1], parsed)
+    _DETAIL_CACHE[path] = (info, next_offset, parsed)
     return parsed
 
 
@@ -1476,8 +1538,8 @@ def inject_once(client: CDPClient, roots: list[str], limit: int, detail_limit: i
     return client.evaluate(expression)
 
 
-def composer_session(paths: list[str], thread: str) -> Path | None:
-    """Try the UUIDv7 session day before searching older or archived layouts."""
+def composer_session(paths: list[str], thread: str, *, search_all: bool = True) -> Path | None:
+    """Check UUIDv7 day folders and flat archives before scanning older layouts."""
     if not inspector.THREAD_ID_PATTERN.fullmatch(thread):
         return None
     thread = thread.lower()
@@ -1491,67 +1553,90 @@ def composer_session(paths: list[str], thread: str) -> Path | None:
                 day_dirs.extend(root / day for root in roots)
         except (OverflowError, OSError, ValueError):
             pass
-    for folder in dict.fromkeys(day_dirs):
-        if folder.is_dir():
-            for path in folder.glob("*" + thread + ".jsonl"):
-                if path.is_file() and not path.is_symlink() and (
-                    path.stem.lower() == thread or path.stem.lower().endswith("-" + thread)
-                ):
-                    return path
-    for root in roots:
-        candidates = (root,) if root.is_file() else root.rglob("*.jsonl")
+
+    def matches(path: Path) -> bool:
+        stem = path.stem.lower()
+        return (stem == thread or stem.endswith("-" + thread)) and path.suffix.lower() == ".jsonl" and (
+            not path.is_symlink() and path.is_file()
+        )
+
+    for folder in dict.fromkeys(day_dirs + roots):
+        candidates = (folder,) if folder.is_file() else folder.glob("*" + thread + ".jsonl")
         for path in candidates:
-            stem = path.stem.lower()
-            if (stem == thread or stem.endswith("-" + thread)) and path.suffix == ".jsonl" and (
-                path.is_file() and not path.is_symlink()
-            ):
+            if matches(path):
                 return path
+    if search_all:
+        for root in roots:
+            for path in root.rglob("*.jsonl"):
+                if matches(path):
+                    return path
     return None
 
 
 class ComposerInjection:
-    VERSION = 8
+    VERSION = 9
 
     def __init__(self, roots: list[str]):
         self.roots = roots
         self.quota = composer_metrics.QuotaSource()
-        self.reader = composer_metrics.SessionMetrics()
         self.script = (SCRIPT_DIR / "composer_status.js").read_text(encoding="utf-8")
         self.thread = None
+        self._reset_session()
+
+    def _reset_session(self) -> None:
+        self.reader = composer_metrics.SessionMetrics()
         self.path = None
         self.file_state = None
         self.metrics = {}
         self.next_lookup = 0.0
+
+    def _refresh_session(self, thread: str | None) -> str:
+        if self.thread != thread:
+            self.thread = thread
+            self._reset_session()
+        if not thread:
+            return "no-thread"
+
+        try:
+            if self.path is None:
+                # A composer often gets its ID before the first log is created.
+                # Retry the expected directories on every tick, but throttle tree walks.
+                now = time.monotonic()
+                search_all = now >= self.next_lookup
+                self.path = composer_session(self.roots, thread, search_all=search_all)
+                if self.path is None:
+                    if search_all:
+                        self.next_lookup = now + 10
+                    return "awaiting-log"
+            info = self.path.lstat()
+            if not stat.S_ISREG(info.st_mode):
+                self._reset_session()
+                return "unavailable"
+            key = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
+            if key != self.file_state or self.reader.pricing_changed():
+                self.metrics = self.reader.read(self.path)
+                self.file_state = key
+        except OSError as exc:
+            # A busy, moved or archived file must not disconnect the renderer
+            # or replay a partly applied increment on top of the same counters.
+            self._reset_session()
+            return "awaiting-log" if isinstance(exc, FileNotFoundError) else "unavailable"
+        usage_fields = ("total", "context", "cache", "tps", "contextUsedTokens")
+        if any(self.metrics.get(name) is not None for name in usage_fields):
+            return "ready"
+        return "awaiting-usage"
 
     def inject(self, client: CDPClient, *, wait_for_quota: bool = False) -> Any:
         state = client.evaluate("window.__codexMonitorComposerStatus?.state?.() ?? null")
         if not isinstance(state, dict) or state.get("version") != self.VERSION:
             state = client.evaluate(f"({self.script})(null)")
         active = state.get("activeThreadId") if isinstance(state, dict) else None
-        thread = active if isinstance(active, str) and inspector.THREAD_ID_PATTERN.fullmatch(active) else None
-        if self.thread != thread:
-            self.thread = thread
-            self.path = None
-            self.file_state = None
-            self.metrics = {}
-            self.next_lookup = 0.0
-        now = time.monotonic()
-        if thread and self.path is None and now >= self.next_lookup:
-            self.path = composer_session(self.roots, thread)
-            self.next_lookup = now + 10
-        if self.path is not None:
-            try:
-                stat = self.path.stat()
-                key = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns)
-                if key != self.file_state:
-                    self.metrics = self.reader.read(self.path)
-                    self.file_state = key
-            except OSError:
-                self.path = None
-                self.file_state = None
-                self.metrics = {}
-        payload = {"thread": thread, "metrics": self.metrics, "quota": self.quota.poll(wait_for_quota)}
-        encoded = json.dumps(payload, ensure_ascii=False, allow_nan=False)
+        active = normalize_thread_id(active.lower()) if isinstance(active, str) else ""
+        thread = active if inspector.THREAD_ID_PATTERN.fullmatch(active) else None
+        session_state = self._refresh_session(thread)
+        payload = {"thread": thread, "sessionState": session_state,
+                   "metrics": self.metrics, "quota": self.quota.poll(wait_for_quota)}
+        encoded = json.dumps(payload, allow_nan=False)
         return client.evaluate(f"window.__codexMonitorComposerStatus?.update?.({encoded}) ?? null")
 
 
@@ -1572,7 +1657,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
                         help="Show only the inline composer status bar, without the floating HUD.")
     parser.add_argument("--status-file", type=Path,
                         help="Report the composer worker PID and its display state to the launcher.")
-    parser.add_argument("--owner-pid", type=int, help="Stop when the validated Windows desktop process exits.")
+    parser.add_argument("--owner-pid", type=int, help="Verify the Windows listener and stop when its process exits.")
     parser.add_argument(
         "paths",
         nargs="*",
@@ -1596,7 +1681,14 @@ def owner_alive(pid: int | None) -> bool:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_arg_parser().parse_args(argv)
+    parser = build_arg_parser()
+    args = parser.parse_args(argv)
+    if not 1 <= args.port <= 65535:
+        parser.error("--port must be between 1 and 65535")
+    if not math.isfinite(args.interval) or args.interval <= 0:
+        parser.error("--interval must be a positive, finite number")
+    if args.owner_pid is not None and not 1 <= args.owner_pid <= 0xffffffff:
+        parser.error("--owner-pid must be a positive Windows process ID")
     roots = args.paths or [str(path) for path in inspector.DEFAULT_ROOTS]
     client: CDPClient | None = None
     composer = ComposerInjection(roots) if args.composer_only else None
@@ -1617,11 +1709,11 @@ def main(argv: list[str] | None = None) -> int:
     try:
         while True:
             try:
+                if not owner_alive(args.owner_pid):
+                    return 0
                 if client is None:
-                    if not owner_alive(args.owner_pid):
-                        return 0
-                    target = select_target(devtools_targets(args.port))
-                    client = CDPClient(str(target["webSocketDebuggerUrl"]))
+                    target = select_target(devtools_targets(args.port, args.owner_pid))
+                    client = CDPClient(str(target["webSocketDebuggerUrl"]), owner_pid=args.owner_pid)
                 result = (composer.inject(client, wait_for_quota=args.once) if composer else
                           inject_once(client, roots, args.limit, args.detail_limit))
                 if composer:
@@ -1642,12 +1734,13 @@ def main(argv: list[str] | None = None) -> int:
                 report_status("reconnecting")
                 if not owner_alive(args.owner_pid):
                     return 0
-                # A renderer can be replaced while the app remains open. Reconnect
-                # in-process in that case; return to the launcher if CDP disappeared.
-                try:
-                    devtools_targets(args.port)
-                except CDPError:
-                    return 1
+                # The endpoint may briefly disappear during a renderer reload.
+                # The Windows launcher supplies a lifetime bound for retries.
+                if not args.owner_pid or os.name != "nt":
+                    try:
+                        devtools_targets(args.port)
+                    except CDPError:
+                        return 1
                 message = f"Codex Monitor reconnecting after CDP error: {exc}"
                 if message != last_error and sys.stderr is not None:
                     print(message, file=sys.stderr, flush=True)

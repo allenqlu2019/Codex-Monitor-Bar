@@ -30,20 +30,52 @@ $opts = @{Programs=$programs; LocalAppData=$local; AppPath=$app}
 $installed=Join-Path $local 'CodexMonitor\bar'
 $link=Join-Path $programs 'ChatGPT · Status Bar.lnk'
 $js=Join-Path $installed 'scripts\composer_status.js'
+$rates=Join-Path $installed 'scripts\pricing.json'
+$packageRates=Join-Path $Package 'src\pricing.json'
 try { Invoke-StatusBarSetup @opts } catch {
     Write-Host $_.ScriptStackTrace
     Write-Host $_.InvocationInfo.PositionMessage
     throw
 }
 if (-not (Test-Path -LiteralPath $js)) {throw 'Missing status bar'}
+if (-not (Test-Path -LiteralPath $rates) -or
+    (Get-FileHash -LiteralPath $rates).Hash -ne (Get-FileHash -LiteralPath $packageRates).Hash) {
+    throw 'Missing or different pricing data'
+}
 $lnk=[CodexMonitor.DesktopShortcut]::Read($link)
 if ($lnk.Arguments -ne ('-B "'+(Join-Path $installed 'scripts\launch_composer_monitor.pyw')+'"')) {throw 'Shortcut arguments mismatch'}
 if (-not (Test-Path -LiteralPath $lnk.TargetPath)) {throw 'Missing interpreter'}
 if ((Test-Path -LiteralPath (Join-Path $Package 'runtime')) -and $lnk.TargetPath -ne [IO.Path]::GetFullPath((Join-Path $installed 'runtime\pythonw.exe'))) {throw 'Expected bundled runtime'}
 if (Test-Path -LiteralPath (Join-Path $installed 'scripts\install_composer_shortcut.ps1')) {throw 'Local customizations copied'}
+# Exercise the renamed installed layout, including the isolated embedded interpreter.
+$verify=Join-Path $Root 'check-installed.py'
+@'
+import os, socket, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import context_token_injector as injector
+import composer_metrics as metrics
+assert metrics._DEFAULT_PRICING.samefile(Path(sys.argv[1]) / "pricing.json")
+assert metrics._load_pricing(metrics._DEFAULT_PRICING).rates
+with socket.socket() as listener:
+    listener.bind(("127.0.0.1", 0))
+    listener.listen()
+    injector.check_devtools_owner(listener.getsockname()[1], os.getpid())
+'@ | Set-Content -LiteralPath $verify -Encoding Ascii
+$console = Join-Path (Split-Path -Parent $lnk.TargetPath) 'python.exe'
+& $console -I -B -S $verify (Join-Path $installed 'scripts')
+if ($LASTEXITCODE -ne 0) {throw 'Installed pricing or listener ownership check failed'}
 $before=(Get-FileHash -LiteralPath $js).Hash
 Invoke-StatusBarSetup @opts
 if ((Get-FileHash -LiteralPath $js).Hash -ne $before) {throw 'Reinstall was not idempotent'}
+# Missing configuration in an update cannot silently remove the previous table.
+$rateBytes = [IO.File]::ReadAllBytes($packageRates)
+[IO.File]::Delete($packageRates)
+$failed=$false
+try { Invoke-StatusBarSetup @opts } catch { $failed=$true } finally { [IO.File]::WriteAllBytes($packageRates,$rateBytes) }
+if (-not $failed -or (Get-FileHash -LiteralPath $rates).Hash -ne (Get-FileHash -LiteralPath $packageRates).Hash) {
+    throw 'Update without pricing data replaced the installed rates'
+}
 # An invalid replacement should fail the installed runtime's import test, then roll back.
 $bad = Join-Path $Package 'src\context_token_injector.py'
 $oldBytes = [IO.File]::ReadAllBytes($bad)
@@ -60,7 +92,9 @@ $failed=$false
 try { Invoke-StatusBarSetup @opts } catch { $failed=$true }
 if (-not $failed) {throw 'Overwrote a modified file'}
 Invoke-StatusBarSetup @opts -Uninstall
-if ((Test-Path -LiteralPath $link) -or (Test-Path -LiteralPath $installedBad)) {throw 'Failed to remove managed files'}
+if ((Test-Path -LiteralPath $link) -or (Test-Path -LiteralPath $installedBad) -or (Test-Path -LiteralPath $rates)) {
+    throw 'Failed to remove managed files'
+}
 if (-not (Test-Path -LiteralPath $extra) -or -not (Test-Path -LiteralPath $js)) {throw 'Removed a changed file'}
 if ([IO.File]::ReadAllText($original) -ne 'user owned') {throw 'Touched original shortcut'}
 if (Test-Path -LiteralPath (Join-Path $installed 'runtime\python.exe')) {throw 'Runtime not removed'}

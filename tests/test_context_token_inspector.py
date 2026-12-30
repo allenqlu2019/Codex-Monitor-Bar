@@ -27,7 +27,9 @@ def load_injector():
 
 class ContextTokenInspectorTests(unittest.TestCase):
     def write_session(self, rows):
-        tmpdir = pathlib.Path(tempfile.mkdtemp())
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        tmpdir = pathlib.Path(folder.name)
         session = tmpdir / "rollout-2026-05-22T14-06-01-019e4e4a-demo.jsonl"
         with session.open("w", encoding="utf-8") as handle:
             for row in rows:
@@ -87,6 +89,37 @@ class ContextTokenInspectorTests(unittest.TestCase):
         module = load_module()
 
         self.assertEqual(module.pct(0, 258400), 0.0)
+
+    def test_reverse_scan_uses_last_timestamp_when_usage_has_not_arrived(self):
+        module = load_module()
+        session = self.write_session([
+            {"timestamp": "earlier", "type": "session_meta", "payload": {"id": "test"}},
+            {"timestamp": "later", "type": "turn_context", "payload": {}},
+        ])
+        self.assertEqual(module.summarize_session_fast(session)["updated_at"], "later")
+        with self.assertRaises(ValueError):
+            next(module.read_jsonl_reverse(session, chunk_size=0))
+
+    def test_malformed_rows_do_not_hide_valid_usage(self):
+        module = load_module()
+        valid = {"type": "event_msg", "payload": {"type": "token_count", "info": {
+            "total_token_usage": {"total_tokens": 99}, "last_token_usage": "bad"
+        }}}
+        invalid = {"type": "event_msg", "payload": {"type": "token_count", "info": {
+            "total_token_usage": {"total_tokens": float("inf")}, "last_token_usage": []
+        }}}
+        session = self.write_session([valid, invalid])
+        with session.open("ab") as f:
+            f.write(b"\xff\n" + b"[" * 2000 + b"]" * 2000 + b"\n")
+        for summarize in (module.summarize_session, module.summarize_session_fast):
+            summary = summarize(session)
+            self.assertEqual(summary["session_total_tokens"], 99)
+            self.assertIsNone(summary["latest_context_tokens"])
+        rows, offset = module.read_jsonl_from_offset(session, 0)
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(offset, session.stat().st_size)
+        for invalid_count in (True, -1, float("nan"), float("inf"), 1.25, 2**53):
+            self.assertIsNone(module.as_int(invalid_count))
 
     def test_thread_id_fallback_keeps_complete_uuid(self):
         module = load_module()
@@ -742,6 +775,25 @@ class ContextTokenInspectorTests(unittest.TestCase):
         self.assertIs(first, second)
         self.assertIs(second, third)
         self.assertEqual(third["_current_turn_index"], 1)
+
+    def test_detail_cache_resumes_initial_partial_record_and_detects_replacement(self):
+        injector = load_injector()
+        session = self.write_session([])
+        record = json.dumps({"type": "response_item", "payload": {
+            "type": "message", "role": "user", "content": "first"
+        }}).encode() + b"\n"
+        session.write_bytes(record[:20])
+        first = injector.cached_session_detail(str(session), {})
+        self.assertEqual(first["messages"], [])
+        with session.open("ab") as handle:
+            handle.write(record[20:])
+        complete = injector.cached_session_detail(str(session), {})
+        self.assertEqual([row["text"] for row in complete["messages"]], ["first"])
+        replacement = session.with_name("replacement.jsonl")
+        replacement.write_bytes(record.replace(b"first", b"fresh session"))
+        replacement.replace(session)
+        changed = injector.cached_session_detail(str(session), {})
+        self.assertEqual([row["text"] for row in changed["messages"]], ["fresh session"])
 
     def test_incremental_detail_matches_full_parse(self):
         injector = load_injector()

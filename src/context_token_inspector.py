@@ -9,7 +9,7 @@ import json
 import os
 import re
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, BinaryIO, Iterable
 
 
 _home = Path(os.environ.get("CODEX_HOME") or "~/.codex").expanduser()
@@ -31,21 +31,25 @@ def pct(numerator: int | None, denominator: int | None) -> float | None:
     return round((numerator / denominator) * 100, 1)
 
 
+def _json_object(line: bytes) -> dict[str, Any] | None:
+    try:
+        row = json.loads(line)
+    except (ValueError, RecursionError):
+        # Includes invalid UTF-8, excessively long integers and incomplete JSON.
+        return None
+    return row if isinstance(row, dict) else None
+
+
 def read_jsonl(path: Path) -> Iterable[dict[str, Any]]:
-    with path.open("r", encoding="utf-8") as handle:
+    with path.open("rb") as handle:
         for line in handle:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                row = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if isinstance(row, dict):
+            if (row := _json_object(line)) is not None:
                 yield row
 
 
 def read_jsonl_reverse(path: Path, chunk_size: int = 1024 * 256) -> Iterable[dict[str, Any]]:
+    if chunk_size <= 0:
+        raise ValueError("chunk_size must be positive")
     with path.open("rb") as handle:
         handle.seek(0, os.SEEK_END)
         position = handle.tell()
@@ -58,22 +62,10 @@ def read_jsonl_reverse(path: Path, chunk_size: int = 1024 * 256) -> Iterable[dic
             lines = buffer.split(b"\n")
             buffer = lines[0]
             for line in reversed(lines[1:]):
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    row = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                if isinstance(row, dict):
+                if line and (row := _json_object(line)) is not None:
                     yield row
-        if buffer.strip():
-            try:
-                row = json.loads(buffer)
-            except json.JSONDecodeError:
-                return
-            if isinstance(row, dict):
-                yield row
+        if buffer and (row := _json_object(buffer)) is not None:
+            yield row
 
 
 def token_count_payload(row: dict[str, Any]) -> dict[str, Any] | None:
@@ -83,7 +75,14 @@ def token_count_payload(row: dict[str, Any]) -> dict[str, Any] | None:
     if not isinstance(payload, dict) or payload.get("type") != "token_count":
         return None
     info = payload.get("info")
-    return info if isinstance(info, dict) else None
+    if not isinstance(info, dict):
+        return None
+    counters = ("total_tokens", "input_tokens", "output_tokens")
+    for name in ("total_token_usage", "last_token_usage"):
+        usage = info.get(name)
+        if isinstance(usage, dict) and any(as_int(usage.get(field)) is not None for field in counters):
+            return info
+    return None
 
 
 def summarize_session(path: str | Path) -> dict[str, Any]:
@@ -108,13 +107,6 @@ def summarize_session(path: str | Path) -> dict[str, Any]:
             latest_token_event = token_info
             latest_token_timestamp = timestamp if isinstance(timestamp, str) else None
 
-    last_usage = (latest_token_event or {}).get("last_token_usage") or {}
-    total_usage = (latest_token_event or {}).get("total_token_usage") or {}
-    context_window = (latest_token_event or {}).get("model_context_window")
-
-    latest_context_tokens = as_int(last_usage.get("input_tokens"))
-    latest_context_percent = pct(latest_context_tokens, as_int(context_window))
-
     return {
         "path": str(path),
         "thread_id": meta.get("id") or infer_thread_id(path),
@@ -123,19 +115,7 @@ def summarize_session(path: str | Path) -> dict[str, Any]:
         "created_at": meta.get("timestamp"),
         "updated_at": latest_token_timestamp or last_timestamp,
         "token_events": token_events,
-        "context_window": as_int(context_window),
-        "latest_context_tokens": latest_context_tokens,
-        "latest_context_percent": latest_context_percent,
-        "latest_turn_total_tokens": as_int(last_usage.get("total_tokens")),
-        "latest_turn_input_tokens": as_int(last_usage.get("input_tokens")),
-        "latest_turn_cached_input_tokens": as_int(last_usage.get("cached_input_tokens")),
-        "latest_turn_output_tokens": as_int(last_usage.get("output_tokens")),
-        "latest_turn_reasoning_tokens": as_int(last_usage.get("reasoning_output_tokens")),
-        "session_total_tokens": as_int(total_usage.get("total_tokens")),
-        "session_input_tokens": as_int(total_usage.get("input_tokens")),
-        "session_cached_input_tokens": as_int(total_usage.get("cached_input_tokens")),
-        "session_output_tokens": as_int(total_usage.get("output_tokens")),
-        "session_reasoning_tokens": as_int(total_usage.get("reasoning_output_tokens")),
+        **usage_summary_from_token_info(latest_token_event or {}),
     }
 
 
@@ -147,9 +127,6 @@ def summarize_session_fast(path: str | Path) -> dict[str, Any]:
     last_timestamp: str | None = None
 
     for row in read_jsonl(path):
-        timestamp = row.get("timestamp")
-        if isinstance(timestamp, str):
-            last_timestamp = timestamp
         if row.get("type") == "session_meta" and isinstance(row.get("payload"), dict):
             meta = row["payload"]
             break
@@ -178,8 +155,12 @@ def summarize_session_fast(path: str | Path) -> dict[str, Any]:
 
 
 def usage_summary_from_token_info(token_info: dict[str, Any]) -> dict[str, Any]:
-    last_usage = token_info.get("last_token_usage") or {}
-    total_usage = token_info.get("total_token_usage") or {}
+    last_usage = token_info.get("last_token_usage")
+    total_usage = token_info.get("total_token_usage")
+    if not isinstance(last_usage, dict):
+        last_usage = {}
+    if not isinstance(total_usage, dict):
+        total_usage = {}
     context_window = token_info.get("model_context_window")
     latest_context_tokens = as_int(last_usage.get("input_tokens"))
     return {
@@ -242,7 +223,7 @@ def extend_session_detail(
         if row.get("type") == "response_item" and isinstance(payload, dict):
             if payload.get("type") == "message":
                 role = payload.get("role")
-                if role in {"user", "assistant"}:
+                if role in ("user", "assistant"):
                     text = message_text(payload)
                     if should_skip_message(role, text):
                         continue
@@ -280,29 +261,22 @@ def extend_session_detail(
     return detail
 
 
-def read_jsonl_from_offset(path: str | Path, offset: int) -> tuple[list[dict[str, Any]], int]:
-    path = Path(path).expanduser()
-    with path.open("rb") as handle:
-        handle.seek(offset)
-        data = handle.read()
-    if not data:
-        return [], offset
+def complete_jsonl_rows(handle: BinaryIO, end: int) -> Iterable[dict[str, Any]]:
+    """Read the current snapshot, leaving a partial final row for the next poll."""
+    while (start := handle.tell()) < end:
+        line = handle.readline(end - start)
+        if not line.endswith(b"\n"):
+            handle.seek(start)
+            return
+        if (row := _json_object(line)) is not None:
+            yield row
 
-    # Leave an in-progress final line for the next refresh instead of silently
-    # dropping it if the app is writing at the same moment we read the file.
-    final_newline = data.rfind(b"\n")
-    if final_newline < 0:
-        return [], offset
-    complete = data[: final_newline + 1]
-    rows: list[dict[str, Any]] = []
-    for line in complete.splitlines():
-        try:
-            row = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(row, dict):
-            rows.append(row)
-    return rows, offset + len(complete)
+
+def read_jsonl_from_offset(path: str | Path, offset: int) -> tuple[list[dict[str, Any]], int]:
+    with Path(path).expanduser().open("rb") as handle:
+        handle.seek(offset)
+        rows = list(complete_jsonl_rows(handle, os.fstat(handle.fileno()).st_size))
+        return rows, handle.tell()
 
 
 def message_text(payload: dict[str, Any]) -> str:
@@ -335,11 +309,7 @@ def render_markdownish(text: str) -> str:
 
 
 def as_int(value: Any) -> int | None:
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, int):
-        return value
-    if isinstance(value, float):
+    if type(value) in (int, float) and 0 <= value <= 2**53 - 1 and int(value) == value:
         return int(value)
     return None
 

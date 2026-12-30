@@ -1,0 +1,11 @@
+{
+  "name": "codex-monitor-bar-tests",
+  "private": true,
+  "scripts": {
+    "test": "node tests/composer_ui.cjs",
+    "preview": "node tests/composer_ui.cjs --preview"
+  },
+  "devDependencies": {
+    "playwright": "1.65.0"
+  }
+}

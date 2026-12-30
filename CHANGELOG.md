@@ -1,5 +1,33 @@
 # Changelog
 
+## v1.3.0
+
+### 简体中文
+
+- 开发者可直接从仓库运行 `start-composer-monitor.cmd`。源码入口和 Windows 构建都使用 `src` 下的同一套文件。
+- 模型费率、长上下文阈值和倍率移入 `src/pricing.json`。保存变更后自动重算当前对话。安装版可通过 `CODEX_MONITOR_PRICING` 指定完整的个人费率表。
+- 通过快捷方式启动新实例时使用动态本机端口，重复启动会核对并复用现有端口。首次连接和断线重连时都会核验监听进程与实际连接对端。
+
+### English
+
+- Run `start-composer-monitor.cmd` directly from the checkout. Source launches and package builds use the same files in `src`.
+- Moved model rates, the long-context threshold and multipliers to `src/pricing.json`. Edits reprice the active conversation. Set `CODEX_MONITOR_PRICING` to the absolute path of a full custom table.
+- New shortcut launches use a dynamic loopback port. Repeated launches reuse the verified instance. The worker checks the listener and connected process on each connection and reconnect.
+
+## v1.2.0
+
+### 简体中文
+
+- 悬停卡片新增模型、上下文液位刻度和已用量 / 窗口容量。窄窗口改用横条，保留完整统计和本地重置时间。缺少会话数据时说明原因。
+- 修复隐藏输入框导致的会话误选、新建日志出现后仍等待、重复事件导致的速度丢失和费用重复累计。切换模型时避免将旧用量套用到新窗口。
+- 修复客户端重载、快速重启和启动日志被占用时的恢复问题。增加 Windows 与 Chromium 回归测试。
+
+### English
+
+- Added the recorded model, a scaled context gauge, token capacity, and explanations for missing data. Small windows use a horizontal meter.
+- Fixed incorrect selection of cached composers, delayed detection of new logs, speed loss and double-counted cost after replayed events. Model switches no longer pair old usage with a new window.
+- Improved recovery on reload, quick restart, and launcher log contention. Added Windows and Chromium regression tests.
+
 ## v1.1.3
 
 ### 简体中文

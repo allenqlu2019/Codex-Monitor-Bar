@@ -53,7 +53,7 @@ function Invoke-StatusBarSetup {
     Assert-RegularPath $shortcut
     $required = @(
         'LICENSE', 'Uninstall.cmd', 'scripts\install_windows.ps1', 'scripts\shell_link.cs',
-        'scripts\composer_metrics.py', 'scripts\composer_status.js',
+        'scripts\composer_metrics.py', 'scripts\pricing.json', 'scripts\composer_status.js',
         'scripts\context_token_injector.py', 'scripts\context_token_inspector.py',
         'scripts\launch_composer_monitor.pyw', 'scripts\start_composer_monitor.ps1',
         'scripts\composer_shortcut_icon.ps1'
@@ -138,7 +138,7 @@ function Invoke-StatusBarSetup {
                 # Keep the installed paths from v1.0 for in-place upgrades.
                 $relative = switch ($name) {
                     'WINDOWS.md' { 'docs\windows.md' }
-                    { $_ -in @('scripts\composer_metrics.py', 'scripts\composer_status.js',
+                    { $_ -in @('scripts\composer_metrics.py', 'scripts\pricing.json', 'scripts\composer_status.js',
                                'scripts\context_token_injector.py', 'scripts\context_token_inspector.py') } {
                         'src\' + (Split-Path -Leaf $name)
                     }
@@ -221,7 +221,7 @@ function Invoke-StatusBarSetup {
         Write-Host (Get-SetupText 'Installation complete.' '安装完成。') -ForegroundColor Green
         Write-Host (Get-SetupText "After your tasks finish, quit ChatGPT completely (including the tray), then open $shortcutName from Start." "等任务结束后，完全退出 ChatGPT（包括系统托盘），从开始菜单打开「$shortcutName」。")
         Write-Host (Get-SetupText 'Pin this shortcut to the taskbar for future launches.' '日常使用时，可以将这个快捷方式固定到任务栏。')
-        Write-Host (Get-SetupText 'This shortcut opens a local debug port on 127.0.0.1:9222. Other local processes can use it to access the app.' '此入口启用本机调试端口 127.0.0.1:9222，其他本机进程也可能通过它访问应用。') -ForegroundColor Yellow
+        Write-Host (Get-SetupText 'This shortcut uses a dynamic debug port on 127.0.0.1. Other local programs can access the app through this port.' '此入口会在 127.0.0.1 上动态选择调试端口，同机其他程序仍可通过该端口访问应用。') -ForegroundColor Yellow
     }
 }
 

@@ -5,13 +5,16 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import shutil
+import stat
 import subprocess
 import time
 from bisect import bisect_left
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Timer
+from typing import NamedTuple
 
 import context_token_inspector as inspector
 
@@ -22,24 +25,71 @@ _QUOTA_TIMEOUT = 15
 _QUOTA_INTERVAL = 60
 _QUOTA_MAX_AGE = 300
 
-# Standard text USD per million tokens (input, cached input, output).
-# https://developers.openai.com/api/docs/pricing
-_STANDARD_RATES = {
-    "gpt-6.3-astra": (8.0, 0.40, 40.0),
-    "gpt-6.2-astra": (8.0, 0.40, 40.0),
-    "gpt-6.2-sol": (2.0, 0.10, 10.0),
-    "gpt-6.1-sol": (2.0, 0.10, 10.0),
-    "gpt-6.1-terra": (1.0, 0.05, 5.0),
-    "gpt-6-astra": (10.0, 1.00, 50.0),
-    "gpt-6-sol": (2.0, 0.20, 10.0),
-    "gpt-6-luna": (0.10, 0.01, 0.50),
-}
-_LONG_INPUT_TOKENS = 272_000
+_DEFAULT_PRICING = Path(__file__).with_name("pricing.json")
+_MAX_PRICING_BYTES = 1024 * 1024
 _USAGE_FIELDS = ("input_tokens", "cached_input_tokens", "output_tokens")
+_MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9./_:@+-]{0,127}")
 
 
 def _count(value):
     return value if type(value) is int and 0 <= value <= _SAFE_INTEGER else None
+
+
+class _Pricing(NamedTuple):
+    unit: int
+    threshold: int
+    multipliers: tuple[float, float, float]
+    rates: dict[str, tuple[float, float, float]]
+
+
+def _pricing_version():
+    path = Path(os.environ.get("CODEX_MONITOR_PRICING", _DEFAULT_PRICING))
+    if path.is_absolute():
+        try:
+            meta = path.stat()
+            if stat.S_ISREG(meta.st_mode) and meta.st_size <= _MAX_PRICING_BYTES:
+                return path, (meta.st_dev, meta.st_ino, meta.st_size, meta.st_mtime_ns, meta.st_ctime_ns)
+        except (OSError, ValueError):
+            pass
+    return path, None
+
+
+def _unique_fields(items):
+    fields = dict(items)
+    if len(fields) != len(items):
+        raise ValueError("Duplicate pricing key")
+    return fields
+
+
+def _rates(row):
+    fields = ("input", "cached_input", "output")
+    if not isinstance(row, dict) or row.keys() != set(fields):
+        raise ValueError("Expected input, cached_input and output")
+    values = tuple(row[key] for key in fields)
+    if any(type(v) not in (int, float) or not 0 <= v <= _SAFE_INTEGER for v in values):
+        raise ValueError("Invalid rate")
+    return values
+
+
+def _load_pricing(path: Path) -> _Pricing | None:
+    # Validate the complete file before accepting any of its rates.
+    with path.open("rb") as handle:
+        data = handle.read(_MAX_PRICING_BYTES + 1)
+    if len(data) > _MAX_PRICING_BYTES:
+        return None
+    try:
+        table = json.loads(data.decode("utf-8-sig"), object_pairs_hook=_unique_fields)
+        unit = _count(table["tokens_per_unit"])
+        long = table["long_context"]
+        threshold = _count(long["above_input_tokens"])
+        multipliers = _rates(long["multipliers"])
+        models = table["models"]
+        if (table["currency"] != "USD" or not unit or not threshold or not all(multipliers)
+                or not isinstance(models, dict) or not models or not all(map(_MODEL_ID.fullmatch, models))):
+            return None
+        return _Pricing(unit, threshold, multipliers, {key: _rates(row) for key, row in models.items()})
+    except (KeyError, TypeError, ValueError, RecursionError):
+        return None
 
 
 def _usage(info):
@@ -108,7 +158,13 @@ class SessionMetrics:
     """One active JSONL file. Retain numeric counters and turn timing, never messages."""
 
     def __init__(self):
+        self._pricing = None
+        self._pricing_version = None
         self._reset(None)
+
+    def pricing_changed(self) -> bool:
+        """Cheap poll for the injector, including when the session log is idle."""
+        return self._pricing_version != _pricing_version()
 
     def _reset(self, source):
         self._source = source
@@ -121,10 +177,14 @@ class SessionMetrics:
         self._windows = []
         self._elapsed = 0
         self._model = None
-        self._model_turn = None
+        self._announced_turn = None
+        self._announced_model = None
+        self._turn_window = None
+        self._usage_model = None
+        self._usage_window = None
         self._priced_total = None
         self._cost_partial = False
-        self._token_counts = (0, 0, 0)
+        self._last_counts = (0, 0, 0)
 
     def _add_window(self, start: int, end: int):
         # Keep disjoint spans. Chronological inserts append, late or duplicate
@@ -143,6 +203,16 @@ class SessionMetrics:
         self._elapsed += end - start
 
     def read(self, path: Path) -> dict:
+        version = _pricing_version()
+        if version != self._pricing_version:
+            try:
+                pricing = _load_pricing(version[0]) if version[1] is not None else None
+            except OSError:
+                pricing = version = None  # Retry a transient read failure on the next poll.
+            if pricing != self._pricing:
+                self._pricing = pricing
+                self._reset(None)  # Reprice the whole session, never mix two tables.
+            self._pricing_version = version
         with path.open("rb") as handle:
             stat = os.fstat(handle.fileno())
             source = (path, stat.st_dev, stat.st_ino)
@@ -152,72 +222,104 @@ class SessionMetrics:
                     or (size > self._size and self._marker != self._checkpoint(handle, self._size))):
                 self._reset(source)
             handle.seek(self._offset)
-            for event in _events(handle, size):
-                self._apply(event)
-            self._offset = handle.tell()
-            self._marker = self._checkpoint(handle, size)
+            try:
+                for event in _events(handle, size):
+                    self._apply(event)
+                self._offset = handle.tell()
+                self._marker = self._checkpoint(handle, size)
+            except OSError:
+                # A retry must not apply the same batch on top of a partial read.
+                self._reset(None)
+                raise
         self._size, self._mtime = size, stat.st_mtime_ns
         return self._summary()
 
     def _apply(self, event):
         kind = event["type"]
         if kind == "task_started":
+            if self._turn is not None and event.get("turn_id") == self._turn:
+                return
             self._turn = event.get("turn_id")
+            self._turn_window = _count(event.get("model_context_window")) or None
             self._baseline = _count(_usage(self._latest).get("output_tokens")) if self._latest else 0
             self._windows.clear()
             self._elapsed = 0
-            if self._turn != self._model_turn:
-                self._model = None
+            self._model = self._announced_model if self._turn == self._announced_turn else None
         elif kind == "turn_context":
-            self._model_turn = event.get("turn_id")
+            self._announced_turn = event.get("turn_id")
             model = event.get("model")
-            self._model = model if isinstance(model, str) else None
+            self._announced_model = model if isinstance(model, str) and _MODEL_ID.fullmatch(model) else None
+            # Context can precede task_started. Do not price an active turn
+            # with another turn's model when its context arrives out of order.
+            if self._turn is None or self._announced_turn in (None, self._turn):
+                self._model = self._announced_model
         elif kind == "token_count":
-            self._latest = event["info"]
-            self._add_cost(self._latest)
+            info = event["info"]
+            if info == self._latest:
+                return
+            total = _token_counts(_usage(info))
+            if total is not None and total != self._last_counts and all(
+                new <= old for new, old in zip(total, self._last_counts)
+            ):
+                # A replayed older snapshot must not lower the billing baseline
+                # and make the next notification charge the same request twice.
+                self._cost_partial = True
+                return
+            self._latest = info
+            self._usage_model = self._model
+            self._turn_window = _count(info.get("model_context_window")) or self._turn_window
+            self._usage_window = self._turn_window
+            self._add_cost(info, total)
         elif self._baseline is not None and (self._turn is None or event.get("turn_id") == self._turn):
             start, end = _count(event.get("started_at_ms")), _count(event.get("completed_at_ms"))
             if start and end and start < end:
                 self._add_window(start, end)
 
-    def _add_cost(self, info):
-        total = _token_counts(_usage(info))
-        previous = self._token_counts
-        self._token_counts = total
+    def _add_cost(self, info, total):
+        previous = self._last_counts
         if total is None:
             self._cost_partial = True
             return
         if total == previous:
             return  # Duplicate usage notification, usually carrying the same last request.
+        self._last_counts = total
         last = _token_counts(info.get("last_token_usage"))
-        rates = _STANDARD_RATES.get(self._model)
-        delta = tuple(new - old for new, old in zip(total, previous)) if previous is not None else None
+        rates = self._pricing.rates.get(self._model) if self._pricing else None
+        delta = tuple(new - old for new, old in zip(total, previous))
         if delta != last or last is None or rates is None:
             self._cost_partial = True
             return
         inputs, cached, output = last
+        if inputs > self._pricing.threshold:
+            rates = tuple(base * factor for base, factor in zip(rates, self._pricing.multipliers))
         input_rate, cache_rate, output_rate = rates
-        if inputs > _LONG_INPUT_TOKENS:
-            input_rate, cache_rate, output_rate = 2 * input_rate, 2 * cache_rate, 1.5 * output_rate
-        cost = ((inputs - cached) * input_rate + cached * cache_rate + output * output_rate) / 1_000_000
+        cost = ((inputs - cached) * input_rate + cached * cache_rate + output * output_rate) / self._pricing.unit
         self._priced_total = (self._priced_total or 0.0) + cost
 
     @staticmethod
     def _checkpoint(handle, size: int) -> int:
         # Detect truncation followed by a fast rewrite past our previous offset,
         # without caching any transcript contents.
-        length = min(128, size)
+        # Quota metadata following the counters often shares the same long suffix.
+        length = min(4096, size)
         handle.seek(size - length)
         return hash(handle.read(length))
 
     def _summary(self) -> dict:
         usage = _usage(self._latest)
         last = self._latest.get("last_token_usage")
-        window = _count(self._latest.get("model_context_window"))
-        context = inspector.pct(_count(last.get("input_tokens")), window) if isinstance(last, dict) else None
+        used = _count(last.get("input_tokens")) if isinstance(last, dict) else None
+        window = self._usage_window
+        # Keep the last request while starting another turn on the same model,
+        # but never pair its tokens with a different model or context capacity.
+        if ((self._model and self._model != self._usage_model)
+                or (self._turn_window and self._turn_window != window)):
+            used, window = None, self._turn_window
+        context = inspector.pct(used, window)
         inputs = _count(usage.get("input_tokens"))
         output = _count(usage.get("output_tokens"))
-        cache = inspector.pct(_count(usage.get("cached_input_tokens")), inputs)
+        cached = _count(usage.get("cached_input_tokens"))
+        cache = inspector.pct(cached, inputs) if cached is not None and inputs and cached <= inputs else None
         total = _count(usage.get("total_tokens"))
         if total is None and inputs is not None and output is not None:
             total = _count(inputs + output)
@@ -230,7 +332,8 @@ class SessionMetrics:
             elapsed = self._elapsed
             if elapsed and 0 < delta * 1000 < 100_000 * elapsed:
                 speed = round(delta * 1000 / elapsed, 1)
-        return {"tps": speed, "total": total, "cache": bounded_percent(cache), "context": bounded_percent(context),
+        return {"tps": speed, "total": total, "cache": cache, "context": bounded_percent(context),
+                "contextUsedTokens": used, "contextWindow": window, "model": self._model,
                 "cost": {"usd": self._priced_total, "partial": self._cost_partial}}
 
 
@@ -289,7 +392,11 @@ def _receive_quota(lines) -> dict | None:
             continue
         if isinstance(reply, dict) and reply.get("id") == 2:
             result = reply.get("result")
-            return parse_quota(result) if isinstance(result, dict) else None
+            if isinstance(result, dict) and any(
+                isinstance(result.get(key), dict) for key in ("rateLimits", "rateLimitsByLimitId")
+            ):
+                return parse_quota(result)
+            return None  # Malformed reply. Keep unexpired values until the stale timeout.
     return None
 
 
