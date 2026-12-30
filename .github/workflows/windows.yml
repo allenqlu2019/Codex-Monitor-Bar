@@ -30,6 +30,11 @@ jobs:
           python -B -m unittest discover -s tests -v
       - name: Check composer JavaScript syntax
         run: node --check src/composer_status.js
+      - name: Exercise the composer in headless Chromium
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npx --no-install playwright install chromium --only-shell
+          npm test
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: windows-x64-and-source
